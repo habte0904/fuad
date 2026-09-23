@@ -1,0 +1,20 @@
+id | int | NO | PRI |  | auto_increment
+userid | varchar(100) | YES |  |  | 
+firstname | varchar(100) | YES |  |  | 
+lastname | varchar(100) | YES |  |  | 
+email | varchar(100) | YES |  |  | 
+passwords | varchar(100) | YES |  |  | 
+phone | varchar(50) | YES |  |  | 
+images | varchar(100) | YES |  |  | 
+genders | varchar(15) | YES |  |  | 
+userStatus | varchar(30) | YES |  |  | 
+workplace | varchar(50) | YES | MUL |  | 
+woreda_id | int | YES | MUL |  | 
+wp_check | varchar(100) | YES |  |  | 
+adModule | varchar(100) | YES |  |  | 
+ldModule | varchar(100) | YES |  |  | 
+fdrModule | varchar(100) | YES |  |  | 
+prv_id | int | YES | MUL |  | 
+activeStatus | int | YES |  | 0 | 
+register_time | timestamp | YES |  | CURRENT_TIMESTAMP | DEFAULT_GENERATED
+update_time | timestamp | YES |  |  | on update CURRENT_TIMESTAMP
