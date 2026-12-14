@@ -13,14 +13,28 @@ if (empty($_SESSION['wadmin'])) {
     header('location:../index.php');
     exit;
 }
-// ─── Permission Check ────────────────────────────────────────────────────────
+// ─── Permission & User Woreda Check ──────────────────────────────────────────
 $can_edit = false;
 $can_delete = false;
-$u_status = '';
+$u_status     = '';
+$u_woreda_id  = 0;
+$u_wp_check   = '';
+$u_workplace  = '';
+$u_woredaname = '';
+
 if (!empty($uid)) {
-    $u_res = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_res = mysqli_query($con, "
+        SELECT u.userStatus, u.woreda_id, u.wp_check, u.workplace, w.woredaname 
+        FROM users u 
+        LEFT JOIN woreda w ON w.id = u.woreda_id 
+        WHERE u.id = '$uid' LIMIT 1
+    ");
     if ($u_res && $u_row = mysqli_fetch_assoc($u_res)) {
-        $u_status = $u_row['userStatus'] ?? '';
+        $u_status     = $u_row['userStatus'] ?? '';
+        $u_woreda_id  = (int)($u_row['woreda_id'] ?? 0);
+        $u_wp_check   = strtolower(trim($u_row['wp_check'] ?? ''));
+        $u_workplace  = $u_row['workplace'] ?? '';
+        $u_woredaname = $u_row['woredaname'] ?? '';
     }
     if ($u_status === 'admin') {
         $can_edit = true;
@@ -39,8 +53,8 @@ if (!empty($uid)) {
 if (isset($_GET['del']) && !empty($_GET['del'])) {
     if (!$can_delete) { header("Location: L_viewmdogeliminate.php?del_err=1&dmsg=" . urlencode("Permission denied.")); exit; }
     $del_id = intval($_GET['del']);
-    $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
-    mysqli_query($con, "DELETE FROM l_dog_eliminate WHERE id = '$del_id' $owner_check");
+    $owner_check = ($u_woreda_id > 0) ? " AND (t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')" : (($u_status === 'admin') ? "" : " AND t.users_id = '$uid'");
+    mysqli_query($con, "DELETE t FROM l_dog_eliminate t JOIN users u ON t.users_id = u.id WHERE t.id = '$del_id' $owner_check");
     if (mysqli_affected_rows($con) > 0) {
         header("Location: L_viewmdogeliminate.php?del_ok=1&dmsg=" . urlencode("Dog eliminate record deleted."));
     } else { header("Location: L_viewmdogeliminate.php?del_err=1&dmsg=" . urlencode("Delete failed.")); }
@@ -60,7 +74,7 @@ if (isset($_POST['update_dogelim'])) {
     $c3      = mysqli_real_escape_string($con, trim($_POST['c3'] ?? '0'));
     $c4      = mysqli_real_escape_string($con, trim($_POST['c4'] ?? ''));
 
-    $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
+    $owner_check = ($u_woreda_id > 0) ? " AND (woreda_id = '$u_woreda_id')" : (($u_status === 'admin') ? "" : " AND users_id = '$uid'");
     $up_sql = "UPDATE l_dog_eliminate SET 
         orgname = '$orgname',
         dats    = '$dats',
@@ -84,14 +98,14 @@ if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 
 $page           = max(1, (int)($_GET['page'] ?? 1));
 $search         = trim($_GET['search'] ?? '');
-$filter_subcity = trim($_GET['subcity'] ?? '');
 $filter_struct  = trim($_GET['structure'] ?? '');
 
-$where_parts = ["(t.woreda_id = '$woredas' OR t.users_id = '$uid')"];
-
-if (!empty($filter_subcity) && $filter_subcity !== 'All') {
-    $subcity_esc = mysqli_real_escape_string($con, $filter_subcity);
-    $where_parts[] = "u.workplace = '$subcity_esc'";
+// Build WHERE clause: ALWAYS enforce woreda filter for woreda users
+$where_parts = [];
+if ($u_woreda_id > 0) {
+    $where_parts[] = "(t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')";
+} else {
+    $where_parts[] = "t.users_id = '$uid'";
 }
 
 if (!empty($filter_struct) && $filter_struct !== 'All') {
@@ -213,11 +227,8 @@ $query = mysqli_query($con, "
     LIMIT $per_page OFFSET $offset
 ");
 
-$subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY subcityname ASC");
+// Subcity filter removed for woreda-level users
 $subcities = [];
-while ($sc = mysqli_fetch_assoc($subcities_q)) {
-    $subcities[$sc['id']] = $sc['subcityname'];
-}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -655,14 +666,13 @@ while ($sc = mysqli_fetch_assoc($subcities_q)) {
                        placeholder="ፈልግ (ስም፣ ወረዳ፣ ተቋም)..." value="<?= htmlspecialchars($search) ?>">
               </div>
 
-              <select name="subcity" class="form-select-modern" onchange="this.form.submit()">
-                <option value="All">ሁሉም ክፍለ ከተማ (Subcity)</option>
-                <?php foreach ($subcities as $sc_id => $sc_name): ?>
-                  <option value="<?= $sc_id ?>" <?= $filter_subcity == $sc_id ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($sc_name) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
+              <!-- Subcity Filter REMOVED for woreda-level users -->
+              <!-- Woreda Tag Indicator -->
+              <?php if (!empty($u_woredaname)): ?>
+                <span class="stat-chip" style="background:#008785; color:#fff; border-radius:8px; padding:6px 12px; font-size:13px; display:inline-flex; align-items:center;" title="Data scoped to this Woreda">
+                  <i class="fas fa-map-marker-alt" style="margin-right:5px;"></i>Woreda <?= htmlspecialchars($u_woredaname) ?>
+                </span>
+              <?php endif; ?>
 
               <select name="structure" class="form-select-modern" onchange="this.form.submit()">
                 <option value="All">ሁሉም አደረጃጀት (Structure)</option>
@@ -679,7 +689,7 @@ while ($sc = mysqli_fetch_assoc($subcities_q)) {
               </select>
             </div>
 
-            <?php if (!empty($search) || (!empty($filter_subcity) && $filter_subcity !== 'All') || (!empty($filter_struct) && $filter_struct !== 'All')): ?>
+            <?php if (!empty($search) || (!empty($filter_struct) && $filter_struct !== 'All')): ?>
               <a href="L_viewmdogeliminate.php" class="btn-action" style="background:#f1f5f9; color:#475569;">
                 <i class="fas fa-times"></i> አጽዳ
               </a>

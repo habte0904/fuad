@@ -357,59 +357,29 @@ else {
                           <div class="col-md-4">
                                 <div class="form-group" >
                                 <label for="relationship_status">የተመዝገቢዎች ሁኔታ</label>
-                                <select name="RegisteredStatus" id="status" class="form-control select2bs4" style="width: 100%;" onchange="abWork()">
-                                <option >ምረጥ</option>
-                                <option value="አርሶ አደር">አርሶ አደር</option>
-                                <!-- <option value="የአርሶ አደር ቤተሰብ">የአርሶ አደር ቤተሰብ</option> -->
+                                <select name="RegisteredStatus" id="status" class="form-control" style="width: 100%;font-weight:600;" readonly>
+                                <option value="አርሶ አደር" selected>አርሶ አደር</option>
                                 </select>
                                 </div>
                              </div>
                             <div class="col-md-4">
-                                <div class="form-group" id="defl">
-                                <label for="relationship_status">ስም ዝርዝር</label>
-                                <select class="form-control select2bs4" style="width: 100%;" >
-                                <option >ምረጥ</option>
-                                </select>
-                              </div>
-                            
-
-                             
-                             
-
-                              <div class="form-group"  id="farmer" style="display:none;">
+                              <div class="form-group" id="farmer">
                                 <label for="relationship_status">አርሶ አደር ስም</label>
-                                <select name="familyn2" class="form-control select2bs4" style="width: 100%;" id="farmer2" >
-                                <option >ምረጥ---</option>
+                                <select name="familyn2" class="form-control select2bs4" style="width: 100%;" id="farmer2" required>
+                                <option value="">ምረጥ---</option>
                                 <?php
                                 $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
                                 $nss=mysqli_fetch_array($sts);
                                 $woreda = $nss['woreda_id'];
-                                    $quey=mysqli_query($con,"select * from farmersdb where woreda_id='$woreda' order by id DESC ");
+                                    $quey=mysqli_query($con,"select * from farmersdb where (woreda_id='$woreda' OR users_id='$uid') order by fullname ASC ");
                                     while($rows=mysqli_fetch_array($quey)){
                                     ?>   
-                                <option value="<?php echo htmlentities($rows['id']);?>"><?php echo htmlentities($rows['fullname']);?></option>
+                                <option value="<?php echo htmlentities($rows['id']);?>"><?php echo htmlentities($rows['fullname']);?> (<?php echo htmlentities($rows['reg_code_no']);?>)</option>
                                 <?php } ?>
 
                                 </select>
                               </div>
-
-                              <div class="form-group" style="display:none;" id="family">
-                                <label for="relationship_status">የአርሶ አደር ቤተሰብ ስም</label>
-                                <select name="familyn1" class="form-control select2bs4" style="width: 100%;"   >
-                                <option >ምረጥ---</option>
-                                <?php
-                                $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                                $nss=mysqli_fetch_array($sts);
-                                $woreda = $nss['woreda_id'];
-                                    $qu=mysqli_query($con,"select * from farmerfamilydb where woreda_id='$woreda' order by id DESC ");
-                                    while($rws=mysqli_fetch_array($qu)){
-                                    ?>   
-                                <option value="<?php echo htmlentities($rws['id']);?>"><?php echo htmlentities($rws['fullname']);?></option>
-                                <?php } ?>
-
-                                </select>
-                              </div>
-                             </div>
+                            </div>
                             
                              <div class="col-md-4">
                                 <div class="form-group"  id="inputController4">
@@ -549,12 +519,14 @@ else {
       farmer.style.display = 'block';
       family.style.display = 'none';
       farmer2.style.display = 'block';
+      $('#farmer2').select2({ theme: 'bootstrap4', width: '100%' });
       break;
     case "የአርሶ አደር ቤተሰብ":
       defl.style.display = 'none';
       farmer.style.display = 'none';
       family.style.display = 'block';
       farmer2.style.display = 'none';
+      $('#family select').select2({ theme: 'bootstrap4', width: '100%' });
       break;
     default:
       defl.style.display = 'block';
@@ -562,20 +534,17 @@ else {
       family.style.display = 'none';
       farmer2.style.display = 'none';
       break;
-    
   }
-
 }
-</script>
-<script>
-  $(function () {
-    //Initialize Select2 Elements
-    $('.select2').select2()
 
-    //Initialize Select2 Elements
+  $(function () {
     $('.select2bs4').select2({
-      theme: 'bootstrap4'
-    })
+      theme: 'bootstrap4',
+      width: '100%'
+    });
+    $('#status').on('change select2:select', function(){
+      abWork();
+    });
 
     //Datemask dd/mm/yyyy
     $('#datemask').inputmask('dd/mm/yyyy', { 'placeholder': 'dd/mm/yyyy' })

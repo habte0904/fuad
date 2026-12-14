@@ -2,951 +2,308 @@
 session_start();
 error_reporting(0);
 include('../database/includes/config.php');
-$errormsg="";
-$successmsg = "";
-$fillmessage="";
-$uid=$_SESSION['id'];
-$farmerss = $_GET['farmerUnique'];
-$farmerMessage = ""; 
-$errorfarmerMessage="";
+$errormsg = ""; $successmsg = ""; $fillmessage = ""; $uniqueUserID = "";
+$uid = $_SESSION['id'];
 
-if(strlen($_SESSION['wadmin'])==0)
-  { 
-    header('location:../index.php');
-  }
-else {
+if (strlen($_SESSION['wadmin']) == 0) { header('location:../index.php'); exit; }
 
-  //==================================================================
-  //=========    Check Farmer unique Id is exist with farmer data  ===
-  //==================================================================
- 
-      if(isset($_POST['nextPage']))
-      {
+// Get woreda early for dropdowns
+$sts0 = mysqli_query($con, "SELECT woreda_id FROM users WHERE id='$uid'");
+$nss0 = mysqli_fetch_array($sts0);
+$woreda = $nss0['woreda_id'] ?? 0;
 
-                
+if (isset($_POST['nextPage'])) {
+    $st = mysqli_query($con, "SELECT * FROM users WHERE id='$uid'");
+    $ns = mysqli_fetch_array($st);
+    $woreda_id = $ns['woreda_id'];
+    $subcity_id = $ns['workplace'];
 
-                $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                $ns=mysqli_fetch_array($st);
+    $beeninfo        = $con->real_escape_string($_POST['beeninfo'] ?? '');
+    $RegisteredStatus= $con->real_escape_string($_POST['RegisteredStatus'] ?? '');
+    $familyn1        = $con->real_escape_string($_POST['familyn1'] ?? '');
+    $familyn2        = $con->real_escape_string($_POST['familyn2'] ?? '');
+    $familyn3        = $con->real_escape_string($_POST['familyn3'] ?? '');
+    $structure       = $con->real_escape_string($_POST['structure'] ?? '');
+    $breeding        = $con->real_escape_string($_POST['breeding'] ?? '');
+    $site_area       = $con->real_escape_string($_POST['site_area'] ?? '');
+    $m_have_been     = $con->real_escape_string($_POST['m_have_been'] ?? '');
+    $m_have_not_been = $con->real_escape_string($_POST['m_have_not_been'] ?? '');
+    $m_product       = $con->real_escape_string($_POST['m_product'] ?? '');
+    $tran_have_been  = $con->real_escape_string($_POST['tran_have_been'] ?? '');
+    $tran_have_not_been=$con->real_escape_string($_POST['tran_have_not_been'] ?? '');
+    $tran_product    = $con->real_escape_string($_POST['tran_product'] ?? '');
+    $trad_have_been  = $con->real_escape_string($_POST['trad_have_been'] ?? '');
+    $trad_have_not_been=$con->real_escape_string($_POST['trad_have_not_been'] ?? '');
+    $trad_product    = $con->real_escape_string($_POST['trad_product'] ?? '');
+    $assoc           = $con->real_escape_string($_POST['assoc'] ?? '');
+    $assoc1          = $con->real_escape_string($_POST['assoc1'] ?? '');
+    $diff            = $con->real_escape_string($_POST['diff'] ?? '');
 
-                $woreda_id = $ns['woreda_id'];
-                $subcity_id = $ns['workplace'];
-                
-                $companyName;
-                $abwork;
-                $yearb;
-                $age;
-                $reason;
+    $familyname = "";
+    if ($RegisteredStatus=="የአርሶ አደር ቤተሰብ") { $familyname=$familyn1; }
+    elseif ($RegisteredStatus=="አርሶ አደር")    { $familyname=$familyn2; }
+    elseif ($RegisteredStatus=="LS")           { $familyname=$familyn3; }
+    if ($structure=="የማህበር") { $familyname=$assoc;  if($diff=="FA")  $RegisteredStatus=$diff; }
+    if ($structure=="በተቋም")  { $familyname=$assoc1; if($diff=="INS") $RegisteredStatus=$diff; }
 
-                $familyname;
-                
-                $beeninfo = $con->real_escape_string($_POST['beeninfo']);
-               
-                
-                // $quch1=mysqli_query($con,"select * from lsubsubsector where  sub_name='$beeninfo1'");
-                // $ns=mysqli_fetch_array($quch1);
-                // $beeninfo=$ns['id'];
-          
-
-
-                $RegisteredStatus = $con->real_escape_string($_POST['RegisteredStatus']);
-                $familyn1 = $con->real_escape_string($_POST['familyn1']);
-                $familyn2 = $con->real_escape_string($_POST['familyn2']);
-                $familyn3 = $con->real_escape_string($_POST['familyn3']);
-                $structure = $con->real_escape_string($_POST['structure']);
-
-                $breeding =$con->real_escape_string($_POST['breeding']);
-                $site_area =$con->real_escape_string($_POST['site_area']);
-
-                
-                $m_have_been =$con->real_escape_string($_POST['m_have_been']);
-                $m_have_not_been =$con->real_escape_string($_POST['m_have_not_been']);
-                $m_product =$con->real_escape_string($_POST['m_product']);
-
-                $tran_have_been =$con->real_escape_string($_POST['tran_have_been']);
-                $tran_have_not_been =$con->real_escape_string($_POST['tran_have_not_been']);
-                $tran_product =$con->real_escape_string($_POST['tran_product']);
-
-                $trad_have_been =$con->real_escape_string($_POST['trad_have_been']);
-                $trad_have_not_been =$con->real_escape_string($_POST['trad_have_not_been']);
-                $trad_product =$con->real_escape_string($_POST['trad_product']);
-               
-
-                $assoc =$con->real_escape_string($_POST['assoc']);
-                $assoc1 =$con->real_escape_string($_POST['assoc1']);
-                $diff =$con->real_escape_string($_POST['diff']);
-
-
-              
-               
-                if ($RegisteredStatus=="የአርሶ አደር ቤተሰብ") {
-                  $familyname=$familyn1;
-                  $st = mysqli_query($con,"SELECT * FROM farmerfamilydb WHERE reg_code_no='$familyname'");
-                  $ns=mysqli_fetch_array($st);
-                  $companyName = $ns['reg_code_no'];
-                  
-                }
-                if ($RegisteredStatus=="አርሶ አደር") {
-                  $familyname=$familyn2;
-                  $st = mysqli_query($con,"SELECT * FROM farmersdb WHERE reg_code_no='$familyname'");
-                  $ns=mysqli_fetch_array($st);
-                  $companyName = $ns['reg_code_no'];
-                }
-                if ($RegisteredStatus=="LS") {
-                    $familyname=$familyn3;
-                    $st = mysqli_query($con,"SELECT * FROM l_userinformation WHERE reg_code_no='$familyname'");
-                    $ns=mysqli_fetch_array($st);
-                    $companyName = $ns['reg_code_no'];
-                    
-                  }
-
-                  if ($structure=="የማህበር") {
-                    $familyname=$assoc;
-                    if ($diff=="FA") {
-                      $RegisteredStatus=$diff;
-                    }
-                    
-                  }
-
-                  if ($structure=="በተቋም") {
-                    $familyname=$assoc1;
-                    $chk = "በተቋም";
-                    if ($diff=="INS") {
-                      $RegisteredStatus=$diff;
-                    }
-                  }
-               
-
-
-               
-
-       //isset($milkinfo) && !empty($milkinfo) && isset($familyname) && !empty($familyname)
-                if (true ) {
-                      $sql = mysqli_query($con, "SELECT * FROM l_been WHERE member_id = '$familyname' and types='$beeninfo'");
-                      $count = mysqli_num_rows($sql);
-                      if($count > 0){
-                        $errormsg = "Data Already registered";
-                        }
-                      else{
-                        
-                              
-                                    // Function to generate a unique Farmer ID 
-                                        function generateUniqueUserID($companyName,$memberid) {
-                                          return "LSb0".$memberid;
-                                        }
-
-                                    
-                                    
-                                    $sql="INSERT INTO l_been (registered_status,member_id,types, structure,breeding,site_area,m_have_been,m_have_not_been, m_product,tran_have_been,tran_have_not_been,tran_product,trad_have_been,trad_have_not_been,trad_product, subcity_id,woreda_id,users_id) 
-                                      values('$RegisteredStatus','$familyname','$beeninfo','$structure','$breeding','$site_area','$m_have_been','$m_have_not_been','$m_product','$tran_have_been','$tran_have_not_been','$tran_product','$trad_have_been','$trad_have_not_been','$trad_product','$subcity_id','$woreda_id','$uid')";
-                                    
-                                    if ($con->query($sql) === TRUE) {
-                                          //take user id
-                                          $last_inserted_id = $con->insert_id; 
-
-                                          // call a function generate unique id
-                                          $uniqueUserID = generateUniqueUserID($companyName,$last_inserted_id); 
-                                          $update_sql = "UPDATE l_been SET code = '$uniqueUserID' WHERE id = $last_inserted_id";
-                                          
-                                          if ($con->query($update_sql) === TRUE) {
-
-                                              $successmsg="Successfully registered Code:-" . $uniqueUserID;
-                                          } else {
-                                              $errormsg= "Error updating! data with Unique ID: " . $con->error;
-                                          }
-                                  } else {
-                                      $errormsg= "Error inserting Data: " . $con->error;
-                                  }
-                        }
-
-                    } //end of name checking
-                    else{
-                      $errormsg= "Please inserting all data!";
-                    }
-                
-      
-      }  // end to submit if
-      else{
-        $fillmessage="Welcome: Please fill form and submit";
-      }
-
+    $chk = mysqli_query($con, "SELECT * FROM l_been WHERE member_id='$familyname' AND types='$beeninfo'");
+    if (mysqli_num_rows($chk) > 0) {
+        $errormsg = "Data already registered!";
+    } else {
+        function generateUniqueUserID($companyName, $memberid) { return "LSb0".$memberid; }
+        $sql = "INSERT INTO l_been (registered_status,member_id,types,structure,breeding,site_area,m_have_been,m_have_not_been,m_product,tran_have_been,tran_have_not_been,tran_product,trad_have_been,trad_have_not_been,trad_product,subcity_id,woreda_id,users_id)
+                VALUES ('$RegisteredStatus','$familyname','$beeninfo','$structure','$breeding','$site_area','$m_have_been','$m_have_not_been','$m_product','$tran_have_been','$tran_have_not_been','$tran_product','$trad_have_been','$trad_have_not_been','$trad_product','$subcity_id','$woreda_id','$uid')";
+        if ($con->query($sql) === TRUE) {
+            $last_id = $con->insert_id;
+            $uniqueUserID = generateUniqueUserID("", $last_id);
+            $con->query("UPDATE l_been SET code='$uniqueUserID' WHERE id=$last_id");
+            $successmsg = "Successfully registered! Code: " . $uniqueUserID;
+        } else { $errormsg = "Error inserting Data: " . $con->error; }
+    }
+} else { $fillmessage = "Welcome: Please fill the form and submit."; }
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ንብ መረጃ</title>
-
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,400,400i,700&display=fallback">
+  <title>AAFUAMIS | ንብ መረጃ</title>
+  <meta name="description" content="Register beekeeping information in the AAFUAMIS system.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../assets/plugins/fontawesome-free/css/all.min.css">
-  <link rel="stylesheet" href="../assets/plugins/daterangepicker/daterangepicker.css">
-  <link rel="stylesheet" href="../assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bootstrap-colorpicker/css/bootstrap-colorpicker.min.css">
-  <link rel="stylesheet" href="../assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css">
   <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
   <link rel="stylesheet" href="../assets/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bootstrap4-duallistbox/bootstrap-duallistbox.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bs-stepper/css/bs-stepper.min.css">
-  <link rel="stylesheet" href="../assets/plugins/dropzone/min/dropzone.min.css">
   <link rel="stylesheet" href="../dist/css/adminlte.min.css">
-  <link rel="stylesheet" href="../assets/plugins/flag-icon-css/css/flag-icon.min.css">
   <style>
-    .hr-container {
-    position: relative;
-    width: 100%;
-    margin: 0 auto;
-}
-
-hr {
-    border: none;
-    height: 2px;
-    background: linear-gradient(90deg, #ff6f61, #6a11cb);
-    position: relative;
-    overflow: hidden;
-    animation: slide 3s linear infinite;
-}
-
-@keyframes slide {
-    from {
-        background-position: 0%;
-    }
-    to {
-        background-position: 200%;
-    }
-}
-
-.info {
-    position: absolute;
-    top: -25px;
-    left: 50%;
-    transform: translateX(-50%);
-    font-size: 16px;
-    font-weight: bold;
-    color: #555;
-    opacity: 0;
-    transition: all 0.5s ease-in-out;
-}
-
-.hr-container:hover .info {
-    opacity: 1;
-    color: #ff6f61;
-    transform: translateX(-50%) translateY(-5px);
-}
-
-hr:hover {
-    height: 4px;
-    transition: height 0.3s ease;
-}
+    :root{--primary:#008785;--primary-dark:#006967;--primary-light:#e6f6f6;--danger:#ef4444;--success:#10b981;--text-main:#1e293b;--text-muted:#64748b;--border-color:#e2e8f0;--bg-surface:#fff;--bg-muted:#f8fafc;--radius-lg:16px;--radius-md:10px;--shadow-modal:0 25px 50px -12px rgba(15,23,42,0.25);}
+    body{font-family:'Inter',sans-serif;background-color:#0f172a;color:var(--text-main);}
+    .reg-modal-backdrop{position:fixed;inset:0;background:radial-gradient(circle at center,rgba(15,23,42,0.75) 0%,rgba(2,6,23,0.92) 100%);backdrop-filter:blur(8px);z-index:1040;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto;}
+    .reg-modal-box{background:var(--bg-surface);width:100%;max-width:980px;border-radius:var(--radius-lg);box-shadow:var(--shadow-modal);border:1px solid rgba(255,255,255,0.2);display:flex;flex-direction:column;height:90vh;max-height:920px;min-height:500px;animation:modalFadeIn 0.3s cubic-bezier(0.16,1,0.3,1) forwards;overflow:hidden;}
+    @keyframes modalFadeIn{from{opacity:0;transform:translateY(24px) scale(0.97);}to{opacity:1;transform:translateY(0) scale(1);}}
+    .modal-hero-header{background:linear-gradient(135deg,#008785 0%,#005655 100%);color:#fff;padding:22px 28px 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.1);flex-shrink:0;}
+    .hero-meta{display:flex;align-items:center;gap:16px;}
+    .hero-avatar{width:52px;height:52px;background:rgba(255,255,255,0.2);border:2px solid rgba(255,255,255,0.4);border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:24px;color:#fff;}
+    .hero-title-area h4{margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em;}
+    .hero-title-area .sub{margin-top:4px;font-size:13px;color:rgba(255,255,255,0.85);}
+    .modal-close-btn{background:rgba(255,255,255,0.15);border:none;color:#fff;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all 0.2s ease;text-decoration:none !important;}
+    .modal-close-btn:hover{background:rgba(255,255,255,0.3);color:#fff;transform:rotate(90deg);}
+    .modal-body-scroll{overflow-y:auto;overflow-x:hidden;flex:1;min-height:0;padding:24px 32px 20px;scroll-behavior:smooth;}
+    .modal-body-scroll::-webkit-scrollbar{width:8px;} .modal-body-scroll::-webkit-scrollbar-track{background:#f1f5f9;border-radius:4px;} .modal-body-scroll::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:4px;}
+    .pane-section-title{font-size:14px;font-weight:700;color:var(--text-main);margin:0 0 16px;padding-bottom:10px;border-bottom:2px solid var(--primary-light);display:flex;align-items:center;gap:10px;}
+    .pane-section-title i{width:30px;height:30px;background:var(--primary-light);color:var(--primary);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px;}
+    .form-label{font-weight:600;font-size:13px;color:var(--text-muted);margin-bottom:6px;}
+    .form-control,.select2-container .select2-selection--single{border-radius:var(--radius-md) !important;border:1.5px solid var(--border-color) !important;font-size:14px !important;height:42px !important;transition:all 0.2s ease;}
+    .form-control:focus{border-color:var(--primary) !important;box-shadow:0 0 0 3px rgba(0,135,133,0.12) !important;}
+    .select2-container--bootstrap4 .select2-selection--single{height:42px !important;display:flex !important;align-items:center !important;}
+    .reg-alert{border-radius:var(--radius-md);padding:14px 18px;margin-bottom:18px;display:flex;align-items:flex-start;gap:12px;font-size:14px;font-weight:500;}
+    .reg-alert.success{background:#d1fae5;border-left:4px solid var(--success);color:#065f46;} .reg-alert.error{background:#fee2e2;border-left:4px solid var(--danger);color:#991b1b;} .reg-alert.info{background:#dbeafe;border-left:4px solid #3b82f6;color:#1e40af;}
+    .reg-alert i{font-size:16px;margin-top:1px;flex-shrink:0;}
+    .modal-footer-nav{padding:14px 28px;border-top:1px solid var(--border-color);background:var(--bg-muted);display:flex;justify-content:space-between;align-items:center;flex-shrink:0;}
+    .btn-step{display:inline-flex;align-items:center;gap:8px;padding:10px 24px;border-radius:var(--radius-md);font-size:14px;font-weight:600;cursor:pointer;border:none;transition:all 0.2s ease;text-decoration:none !important;}
+    .btn-step-prev{background:#f1f5f9;color:var(--text-main);} .btn-step-prev:hover{background:#e2e8f0;color:var(--text-main);}
+    .btn-step-submit{background:linear-gradient(135deg,var(--primary),var(--primary-dark));color:#fff;box-shadow:0 4px 15px rgba(0,135,133,0.3);} .btn-step-submit:hover{box-shadow:0 6px 20px rgba(0,135,133,0.4);transform:translateY(-1px);color:#fff;}
+    .form-row-2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px;}
+    .form-row-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:16px;}
+    .form-row-1{margin-bottom:16px;}
+    @media(max-width:768px){.form-row-3{grid-template-columns:1fr 1fr;}} @media(max-width:600px){.form-row-2,.form-row-3{grid-template-columns:1fr;}}
+    .unique-id-badge{display:inline-block;background:var(--primary-light);color:var(--primary);font-family:monospace;font-size:15px;font-weight:700;padding:5px 14px;border-radius:8px;border:1.5px dashed var(--primary);margin-top:6px;}
+    .hive-section-header{text-align:center;font-weight:700;font-size:14px;color:var(--primary);background:var(--primary-light);border-radius:8px;padding:8px 16px;margin-bottom:14px;letter-spacing:0.01em;}
+    .select2-container{z-index:1060 !important;}
   </style>
 </head>
 <body class="hold-transition sidebar-mini">
 <div class="wrapper">
- 
-  <?php include("includes/header.php");?>
-  <!-- Main Sidebar Container -->
- <?php include("includes/sidebar.php");?>
-
-  <!-- Content Wrapper. Contains page content -->
+  <?php include("includes/header.php"); ?>
+  <?php include("includes/sidebar.php"); ?>
   <div class="content-wrapper">
-    <!-- Content Header (Page header) -->
     <section class="content-header">
       <div class="container-fluid">
         <div class="row mb-2">
-          <div class="col-sm-6">
-            <h1>ንብ መረጃ</h1>
-          </div>
+          <div class="col-sm-6"><h1>ንብ መረጃ</h1></div>
           <div class="col-sm-6">
             <ol class="breadcrumb float-sm-right">
               <li class="breadcrumb-item"><a href="index.php">Home</a></li>
-              <li class="breadcrumb-item active">Form</li>
+              <li class="breadcrumb-item active">Beekeeping Form</li>
             </ol>
           </div>
         </div>
-      </div><!-- /.container-fluid -->
+      </div>
     </section>
-
-    <!-- Main content -->
     <section class="content">
-      <div class="container-fluid">
-       
-        <!-- /.row -->
-   
-        <div class="row">
-        <div class="col-md-12">
-                <?php if($successmsg)
-                        {?>
-                         <div class="card card-success">
-                          <div class="card-header ">
-                            <h3 class="card-title">
-                        <b>Well done!</b> <?php echo htmlentities($successmsg);?>
-                        </h3>
-                          </div>
-                        <?php }?>
+      <div class="reg-modal-backdrop">
+        <div class="reg-modal-box">
+          <div class="modal-hero-header">
+            <div class="hero-meta">
+              <div class="hero-avatar">🐝</div>
+              <div class="hero-title-area">
+                <h4>Beekeeping Information / ንብ መረጃ ምዝገባ</h4>
+                <div class="sub">Fill all hive details to register beekeeping data</div>
+              </div>
+            </div>
+            <a href="index.php" class="modal-close-btn"><i class="fas fa-times"></i></a>
+          </div>
 
-                        <?php if($errormsg)
-                        {?>
-                         <div class="card card-danger">
-                          <div class="card-header ">
-                            <h3 class="card-title">
-                        <b></b> </b> <?php echo htmlentities($errormsg);?>
-                        </h3>
-                          </div>
-                        <?php } 
+          <form action="L_beeninfo.php" method="POST" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+            <div class="modal-body-scroll">
 
-                         if($fillmessage){ ?>
-                         <div class="card card-info">
-                          <div class="card-header " >
-                            <h3 class="card-title">
-                            <b></b> </b> <?php echo htmlentities($fillmessage);?>
-                            </h3>
-                          </div>
-                          <?php }?>
+              <?php if(!empty($successmsg)): ?>
+                <div class="reg-alert success"><i class="fas fa-check-circle"></i><div><strong>Well done!</strong> <?php echo htmlentities($successmsg); ?><?php if(!empty($uniqueUserID)): ?><div><span class="unique-id-badge"><?php echo htmlentities($uniqueUserID); ?></span></div><?php endif; ?></div></div>
+              <?php endif; ?>
+              <?php if(!empty($errormsg)): ?>
+                <div class="reg-alert error"><i class="fas fa-exclamation-circle"></i><div><strong>Error:</strong> <?php echo htmlentities($errormsg); ?></div></div>
+              <?php endif; ?>
+              <?php if(!empty($fillmessage) && empty($successmsg) && empty($errormsg)): ?>
+                <div class="reg-alert info"><i class="fas fa-info-circle"></i><div><?php echo htmlentities($fillmessage); ?></div></div>
+              <?php endif; ?>
 
-                
-              
-              <div class="card-body">
-                <!-- we are adding the accordion ID so Bootstrap's collapse plugin detects it -->
-                <div id="accordion">
-
-                <!-- ===============================================-->
-                <!-- ========= Searching Form              =========-->
-                <!-- ===============================================-->
-                <form action="L_beeninfo.php" method="POST">
-                      <div class="card ">
-                        <div class="card-header">
-                          <h4 class="card-title w-100">
-                            <a class="d-block w-100" data-toggle="collapse" href="#collapseOne">
-                            ንብ መረጃ
-                            </a>
-                          </h4>
-                        </div>
-                        <div id="collapseOne" class="collapse show" data-parent="#accordion">
-                        <div class="card-body">
-                        <div class="row">
-                            
-                            <div class="col-md-4">
-                                <div class="form-group" >
-                                <label for="relationship_status">ንብ መረጃ</label>
-                                <select name="beeninfo"  class="form-control select2bs4" style="width: 100%;" id="sheeps"  required>
-                                <option value="">Choose ---</option>
-                                 <?php
-                                    $searchText1 = $con->real_escape_string('been');
-                                    $searchText2 = $con->real_escape_string('ንብ');
-                                    $chicken1 = mysqli_query($con,"SELECT * FROM sub_sector WHERE sector_name LIKE '%$searchText2%'");
-                                    $ch1=mysqli_fetch_array($chicken1);
-                                    $chid = $ch1['id'];
-
-                                    $quch=mysqli_query($con,"select * from lsubsubsector where  subsector_id='$chid'");
-                                    while($rows=mysqli_fetch_array($quch)){
-                                    ?>   
-                                   <option value="<?php echo htmlentities($rows['id']);?>"><?php echo htmlentities($rows['sub_name']);?></option>
-                                  
-                                  <?php } ?>
-                               
-                                </select>
-                                </div>
-                             </div>
-                             <div class="col-md-4">
-                                <div class="form-group" >
-                                <label for="relationship_status">አደረጃጀት</label>
-                                <select name="structure" class="form-control select2bs4" style="width: 100%;" id="ca0" onchange="lca()">
-                                    <option selected value="በግል">በግል</option>
-                                    <option value="የማህበር">የማህበር</option>
-                                    <option value="በተቋም">በተቋም</option>
-                                  
-                                </select>
-                                </div>
-                             </div>
-
-                             <div class="col-md-4" style="display:none;"  id="ca1">
-                                <div class="form-group" >
-                                      <label for="relationship_status">የማህበር ዝርዝር</label>
-                                      <select name="assoc" class="form-control select2bs4" style="width: 100%;" >
-                                          <option value="">Choose</option>
-                                          <?php
-                                           
-                                              $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                                              $nss=mysqli_fetch_array($sts);
-                                              $woreda = $nss['woreda_id'];
-                                              $diff="FA";
-                                              $queys=mysqli_query($con,"select * from l_association where woreda_id='$woreda' order by id DESC ");
-                                              while($rows=mysqli_fetch_array($queys)){
-                                              ?>  
-
-                                          <option value="<?php echo htmlentities($rows['id']);?>"><?php echo htmlentities($rows['code']);?>: <?php echo htmlentities($rows['association_name']);?></option>
-                                          <?php } ?>
-                                      </select>
-                               </div>
-                              </div>
-
-                              <div class="col-md-4" style="display:none;"  id="ca1org">
-                                <div class="form-group" >
-                                      <label for="relationship_status">የተቋም ሥም</label>
-                                      <select name="assoc1" class="form-control select2bs4" style="width: 100%;" >
-                                          <option value="">Choose</option>
-                                           <?php
-                                          $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                                          $nss=mysqli_fetch_array($sts);
-                                          $woreda = $nss['woreda_id']; 
-                                          $diff="INS";
-                                              $quey=mysqli_query($con,"select * from l_institution where woreda_id='$woreda' order by id DESC ");
-                                              while($rows=mysqli_fetch_array($quey)){
-                                              ?>   
-
-                                          <option value="<?php echo htmlentities($rows['code']);?>"><?php echo htmlentities($rows['institution_type']);?>: <?php echo htmlentities($rows['institution_name']);?></option>
-                                          <?php } ?>
-                                          
-                                      </select>
-                                      
-                               </div>
-                              </div>
-
-
-
-                         </div>
-
-
-                         <div class="hr-container">
-                            <hr>
-                            <span class="info">Frist select from above dropdown!</span>
-                        </div>
-                          <div class="row">
-                            <div class="col-md-2">
-                             
-                             </div>
-
-                              <div class="col-md-4">
-                                <div class="form-group" id="def0">
-                                <label for="relationship_status">የተመዝገቢዎች ሁኔታ</label>
-                                <select name="RegisteredStatus" id="status" class="form-control select2bs4" style="width: 100%;" onchange="abWork()">
-                                <option value="LS">Registered here</option>
-                                <option value="አርሶ አደር">አርሶ አደር</option>
-                                <option value="የአርሶ አደር ቤተሰብ">የአርሶ አደር ቤተሰብ</option>
-                                </select>
-                                </div>
-                             </div>
-                             <div class="col-md-4">
-                                <div class="form-group" id="defl">
-                                <label for="relationship_status">ስም ዝርዝር</label>
-                                <select name="familyn3" class="form-control select2bs4" style="width: 100%;" >
-                                <option >Choose</option>
-                                <?php
-                                $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                                $nss=mysqli_fetch_array($sts);
-                                $woreda = $nss['woreda_id'];
-                                    $quey=mysqli_query($con,"select * from l_userinformation where  woreda_id='$woreda' order by id DESC ");
-                                    while($rows=mysqli_fetch_array($quey)){
-                                    ?>   
-                                <option value="<?php echo htmlentities($rows['reg_code_no']);?>"><?php echo htmlentities($rows['fullname']);?></option>
-                                <?php } ?>
-
-                                </select>
-                                </select>
-                               </div>
-                            
-
-                             
-                             
-
-                                <div class="form-group"  id="farmer" style="display:none;">
-                                <label for="relationship_status">አርሶ አደር ስም</label>
-                                <select name="familyn2" class="form-control select2bs4" style="width: 100%;" id="farmer2" >
-                                <option >Choose---</option>
-                                <?php
-                                $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                                $nss=mysqli_fetch_array($sts);
-                                $woreda = $nss['woreda_id'];
-                                $able="able to work";
-                                $farmerStatus="live";
-                                    $quey=mysqli_query($con,"select * from farmersdb where  woreda_id='$woreda' and farmerStatus='$farmerStatus' order by id DESC ");
-                                    while($rows=mysqli_fetch_array($quey)){
-                                    ?>   
-                                <option value="<?php echo htmlentities($rows['reg_code_no']);?>"><?php echo htmlentities($rows['fullname']);?></option>
-                                <?php } ?>
-
-                                </select>
-                              </div>
-
-                              <div class="form-group" style="display:none;" id="family">
-                                <label for="relationship_status">የአርሶ አደር ቤተሰብ ስም</label>
-                                <select name="familyn1" class="form-control select2bs4" style="width: 100%;"   >
-                                <option >Choose---</option>
-                                <?php
-                                $sts = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                                $nss=mysqli_fetch_array($sts);
-                                $woreda = $nss['woreda_id'];
-                                    $qu=mysqli_query($con,"select * from farmerfamilydb where  woreda_id='$woreda'  order by id DESC ");
-                                    while($rws=mysqli_fetch_array($qu)){
-                                    ?>   
-                                <option value="<?php echo htmlentities($rws['reg_code_no']);?>"><?php echo htmlentities($rws['fullname']);?></option>
-                                <?php } ?>
-
-                                </select>
-                              </div>
-                             </div>
-                            
-                            
-                             <div class="col-md-2">
-                             
-                            </div>
-                             
-                          </div>
-                           <!-- ================= -->
-                           <!--      አደረጃጀት      -->
-                           <!-- ================= -->
-                          <div class="row">
-                           
-                           
-                          </div>
-
-                           <!-- ================= -->
-                           <!--      End      -->
-                           <!-- ================= -->
-                          <div class="row">
-                            <div class="col-md-4">
-                                <div class="form-group" id="ch1">
-                                <label for="relationship_status">እርባታው የሚከናወነው </label>
-                                <select name="breeding" class="form-control select2bs4" style="width: 100%;" >
-                                    <option selected value="በራስ ይዞታ/ስፋት">በራስ ይዞታ/ስፋት</option>
-                                    <option value="በመንግስት ሼድ/ብዛት">በመንግስት ሼድ/ብዛት</option>
-                                    <option value="በኪራይ የቦታ  ስፋት በካ.ሜ">በኪራይ የቦታ  ስፋት በካ.ሜ</option>
-                                  
-                                </select>
-                                </div>
-                             </div>
-                             <div class="col-md-4">
-                                <div class="form-group">
-                                    <label>የቦታው ስፋት በካሬ </label>
-                                    <div class="input-group">
-                                        <input type="number" name="site_area" class="form-control"  data-mask id="kr">
-                                    </div>
-                                    <!-- /.input group -->
-                                </div>
-                               </div>
-
-                               
-
-                              
-                          </div>
-                           <!-- ================= -->
-                           <!--      እርባታው የሚካሄደው      -->
-                           <!-- ================= -->
-                            <br />
-                           <div class="row"> 
-                              <div class="col-md-4" >
-                                  
-                                  <hr />
-                              </div>  
-                              <div class="col-md-4" >
-                                  
-                                <h3 style="text-align: center; font-weight: bold; ">የዘመናዊ ቀፎ ብዛት</h3>
-                              </div>  
-                              <div class="col-md-4" >
-                                  
-                                  <hr />
-                              </div>    
-                           </div> 
-                           <br />     
-                           <div class="row">
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>ንብ ያለው</label>
-                                    <div class="input-group">
-                                        <input type="number" name="m_have_been" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>ንብ የሌለው</label>
-                                    <div class="input-group">
-                                        <input type="number" name="m_have_not_been" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>የተገኘ ምርት በኪ/ግ</label>
-                                    <div class="input-group">
-                                        <input type="number" name="m_product" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                           
-
-                            
-                            
-                          </div>
-
-
-
-                          <!-- ================== -->
-                          <br />
-                           <div class="row"> 
-                              <div class="col-md-4" >
-                                  
-                                  <hr />
-                              </div>  
-                              <div class="col-md-4" >
-                                  
-                                <h3 style="text-align: center; font-weight: bold; ">የሽግግር ቀፎ ብዛት</h3>
-                              </div>  
-                              <div class="col-md-4" >
-                                  
-                                  <hr />
-                              </div>    
-                           </div> 
-                           <br />     
-                           <div class="row">
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>ንብ ያለው</label>
-                                    <div class="input-group">
-                                        <input type="number" name="tran_have_been" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>ንብ የሌለው</label>
-                                    <div class="input-group">
-                                        <input type="number" name="tran_have_not_been" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>የተገኘ ምርት በኪ/ግ</label>
-                                    <div class="input-group">
-                                        <input type="number" name="tran_product" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                           
-
-                            
-                            
-                          </div>
-
-<!-- =============================================== -->
-<br />
-                           <div class="row"> 
-                              <div class="col-md-4" >
-                                  
-                                  <hr />
-                              </div>  
-                              <div class="col-md-4" >
-                                  
-                                <h3 style="text-align: center; font-weight: bold; ">የባህላዊ ቀፎ ብዛት</h3>
-                              </div>  
-                              <div class="col-md-4" >
-                                  
-                                  <hr />
-                              </div>    
-                           </div> 
-                           
-                           <br />     
-                           <div class="row">
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>ንብ ያለው</label>
-                                    <div class="input-group">
-                                        <input type="number" name="trad_have_been" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>ንብ የሌለው</label>
-                                    <div class="input-group">
-                                        <input type="number" name="trad_have_not_been" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-md-4" >
-                                <div class="form-group" >
-                                    <label>የተገኘ ምርት በኪ/ግ</label>
-                                    <div class="input-group">
-                                        <input type="number" name="trad_product" id="totalbreeding" class="form-control"  data-mask>
-                                    </div>
-                                </div>
-                            </div>
-                           
-
-                            
-                            
-                          </div>
-
-
-
-
-                          <div class="row">
-                             <input type="submit" name="nextPage" class="btn btn-primary" value="Submit" >
-                          </div>
-                        </div>
-                        </div>
-                        </div>
-                      </div>
-                    </form>
-
+              <!-- Type & Structure -->
+              <div class="pane-section-title"><i class="fas fa-stream"></i> Bee Type & Organisation / ንብ አይነት እና አደረጃጀት</div>
+              <div class="form-row-3">
+                <div>
+                  <label class="form-label">ንብ መረጃ <span style="color:var(--danger)">*</span></label>
+                  <select name="beeninfo" class="form-control select2bs4" style="width:100%;" required>
+                    <option value="">Choose ---</option>
+                    <?php
+                      $st2=$con->real_escape_string('ንብ');
+                      $sr=mysqli_query($con,"SELECT * FROM sub_sector WHERE sector_name LIKE '%$st2%'");
+                      if($sr_row=mysqli_fetch_array($sr)){$chid=$sr_row['id'];$sub_r=mysqli_query($con,"SELECT * FROM lsubsubsector WHERE subsector_id='$chid'");while($r=mysqli_fetch_array($sub_r)){echo "<option value='".htmlentities($r['id'])."'>".htmlentities($r['sub_name'])."</option>";}}
+                    ?>
+                  </select>
+                </div>
+                <div>
+                  <label class="form-label">አደረጃጀት</label>
+                  <select name="structure" class="form-control select2bs4" style="width:100%;" id="ca0" onchange="lca()">
+                    <option value="በግል" selected>በግል</option>
+                    <option value="የማህበር">የማህበር</option>
+                    <option value="በተቋም">በተቋም</option>
+                  </select>
+                </div>
+                <div id="ca1" style="display:none;">
+                  <label class="form-label">የማህበር ዝርዝር</label>
+                  <select name="assoc" class="form-control select2bs4" style="width:100%;">
+                    <option value="">Choose</option>
+                    <?php $diff_v="FA"; $qa=mysqli_query($con,"SELECT * FROM l_association WHERE woreda_id='$woreda' ORDER BY id DESC"); while($ra=mysqli_fetch_array($qa)){echo "<option value='".htmlentities($ra['id'])."'>".htmlentities($ra['code']).": ".htmlentities($ra['association_name'])."</option>";} ?>
+                  </select>
+                  <input type="hidden" name="diff" value="FA">
+                </div>
+                <div id="ca1org" style="display:none;">
+                  <label class="form-label">የተቋም ሥም</label>
+                  <select name="assoc1" class="form-control select2bs4" style="width:100%;">
+                    <option value="">Choose</option>
+                    <?php $qo=mysqli_query($con,"SELECT * FROM l_institution WHERE woreda_id='$woreda' ORDER BY id DESC"); while($ro=mysqli_fetch_array($qo)){echo "<option value='".htmlentities($ro['code'])."'>".htmlentities($ro['institution_type']).": ".htmlentities($ro['institution_name'])."</option>";} ?>
+                  </select>
                 </div>
               </div>
-              <!-- /.card-body -->
-            </div>
-            <!-- /.card -->
-          </div>
-        </div>
 
+              <!-- Member Info -->
+              <div class="pane-section-title" style="margin-top:8px;" id="member_section_title"><i class="fas fa-id-badge"></i> Member Information / የአባሉ መረጃ</div>
+              <div class="form-row-3" id="private_section">
+                <div id="def0">
+                  <label class="form-label">የተመዝገቢዎች ሁኔታ</label>
+                  <select name="RegisteredStatus" id="status" class="form-control select2bs4" style="width:100%;" onchange="abWork()">
+                    <option value="LS">Registered here</option>
+                    <option value="አርሶ አደር">አርሶ አደር</option>
+                    <option value="የአርሶ አደር ቤተሰብ">የአርሶ አደር ቤተሰብ</option>
+                  </select>
+                </div>
+                <div id="defl">
+                  <label class="form-label">ስም ዝርዝር (LS)</label>
+                  <select name="familyn3" class="form-control select2bs4" style="width:100%;">
+                    <option value="">Choose</option>
+                    <?php $ql=mysqli_query($con,"SELECT * FROM l_userinformation WHERE woreda_id='$woreda' ORDER BY id DESC"); while($rl=mysqli_fetch_array($ql)){echo "<option value='".htmlentities($rl['reg_code_no'])."'>".htmlentities($rl['fullname'])."</option>";} ?>
+                  </select>
+                </div>
+                <div id="farmer" style="display:none;">
+                  <label class="form-label">አርሶ አደር ስም</label>
+                  <select name="familyn2" id="farmer2" class="form-control select2bs4" style="width:100%;">
+                    <option value="">Choose---</option>
+                    <?php $qf=mysqli_query($con,"SELECT * FROM farmersdb WHERE woreda_id='$woreda' AND farmerStatus='live' ORDER BY id DESC"); while($rf=mysqli_fetch_array($qf)){echo "<option value='".htmlentities($rf['reg_code_no'])."'>".htmlentities($rf['fullname'])."</option>";} ?>
+                  </select>
+                </div>
+                <div id="family" style="display:none;">
+                  <label class="form-label">የአርሶ አደር ቤተሰብ ስም</label>
+                  <select name="familyn1" class="form-control select2bs4" style="width:100%;">
+                    <option value="">Choose---</option>
+                    <?php $qff=mysqli_query($con,"SELECT * FROM farmerfamilydb WHERE woreda_id='$woreda' ORDER BY id DESC"); while($rff=mysqli_fetch_array($qff)){echo "<option value='".htmlentities($rff['reg_code_no'])."'>".htmlentities($rff['fullname'])."</option>";} ?>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Farming Details -->
+              <div class="pane-section-title" style="margin-top:8px;"><i class="fas fa-warehouse"></i> Farming Location / የእርባታ ቦታ</div>
+              <div class="form-row-2">
+                <div>
+                  <label class="form-label">እርባታው የሚከናወነው</label>
+                  <select name="breeding" class="form-control select2bs4" style="width:100%;">
+                    <option value="በራስ ይዞታ/ስፋት">በራስ ይዞታ/ስፋት</option>
+                    <option value="በመንግስት ሼድ/ብዛት">በመንግስት ሼድ/ብዛት</option>
+                    <option value="በኪራይ የቦታ ስፋት በካ.ሜ">በኪራይ የቦታ ስፋት በካ.ሜ</option>
+                  </select>
+                </div>
+                <div><label class="form-label">የቦታው ስፋት በካሬ</label><input type="number" name="site_area" class="form-control" id="kr" placeholder="0"></div>
+              </div>
+
+              <!-- Modern Hive -->
+              <div class="pane-section-title" style="margin-top:8px;"><i class="fas fa-th"></i> የዘመናዊ ቀፎ ብዛት</div>
+              <div class="form-row-3">
+                <div><label class="form-label">ንብ ያለው</label><input type="number" name="m_have_been" class="form-control" placeholder="0"></div>
+                <div><label class="form-label">ንብ የሌለው</label><input type="number" name="m_have_not_been" class="form-control" placeholder="0"></div>
+                <div><label class="form-label">የተገኘ ምርት (ኪ/ግ)</label><input type="number" name="m_product" class="form-control" placeholder="0"></div>
+              </div>
+
+              <!-- Transition Hive -->
+              <div class="pane-section-title" style="margin-top:8px;"><i class="fas fa-sync-alt"></i> የሽግግር ቀፎ ብዛት</div>
+              <div class="form-row-3">
+                <div><label class="form-label">ንብ ያለው</label><input type="number" name="tran_have_been" class="form-control" placeholder="0"></div>
+                <div><label class="form-label">ንብ የሌለው</label><input type="number" name="tran_have_not_been" class="form-control" placeholder="0"></div>
+                <div><label class="form-label">የተገኘ ምርት (ኪ/ግ)</label><input type="number" name="tran_product" class="form-control" placeholder="0"></div>
+              </div>
+
+              <!-- Traditional Hive -->
+              <div class="pane-section-title" style="margin-top:8px;"><i class="fas fa-history"></i> የባህላዊ ቀፎ ብዛት</div>
+              <div class="form-row-3">
+                <div><label class="form-label">ንብ ያለው</label><input type="number" name="trad_have_been" class="form-control" placeholder="0"></div>
+                <div><label class="form-label">ንብ የሌለው</label><input type="number" name="trad_have_not_been" class="form-control" placeholder="0"></div>
+                <div><label class="form-label">የተገኘ ምርት (ኪ/ግ)</label><input type="number" name="trad_product" class="form-control" placeholder="0"></div>
+              </div>
+
+            </div>
+            <div class="modal-footer-nav">
+              <a href="index.php" class="btn-step btn-step-prev"><i class="fas fa-times"></i> Cancel</a>
+              <button type="submit" name="nextPage" class="btn-step btn-step-submit"><i class="fas fa-check-circle"></i> Submit / ያስገቡ</button>
+            </div>
+          </form>
+        </div>
       </div>
     </section>
   </div>
-  <?php include("includes/footer.php");?>
-  <aside class="control-sidebar control-sidebar-dark">
-  </aside>
+  <?php include("includes/footer.php"); ?>
+  <aside class="control-sidebar control-sidebar-dark"></aside>
 </div>
-
 <script src="../assets/plugins/jquery/jquery.min.js"></script>
 <script src="../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/plugins/select2/js/select2.full.min.js"></script>
-<script src="../assets/plugins/bootstrap4-duallistbox/jquery.bootstrap-duallistbox.min.js"></script>
-<script src="../assets/plugins/moment/moment.min.js"></script>
-<script src="../assets/plugins/inputmask/jquery.inputmask.min.js"></script>
-<script src="../assets/plugins/daterangepicker/daterangepicker.js"></script>
-<script src="../assets/plugins/bootstrap-colorpicker/js/bootstrap-colorpicker.min.js"></script>
-<script src="../assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js"></script>
-<script src="../assets/plugins/bootstrap-switch/js/bootstrap-switch.min.js"></script>
-<script src="../assets/plugins/bs-stepper/js/bs-stepper.min.js"></script>
-<script src="../assets/plugins/dropzone/min/dropzone.min.js"></script>
 <script src="../dist/js/adminlte.min.js"></script>
-<script src="../dist/js/demo.js"></script>
-
 <script>
-  function milksinfo(){
-    //var chicken1 = document.getElementById("milk").value;
-    var subname =document.getElementById('milks').value;
-    var cat1 = document.getElementById("cat1");
-    var cat2 = document.getElementById("cat2");
-    var cat3 = document.getElementById("cat3");
-
-    var ct1 = document.getElementById("ct1");
-    var ct2 = document.getElementById("ct2");
-    var ct3 = document.getElementById("ct3");
-    var ct4 = document.getElementById("ct4");
-    var ct5 = document.getElementById("ct5");
-    var ct6 = document.getElementById("ct6");
-    var ct7 = document.getElementById("ct7");
-    var ct8 = document.getElementById("ct8");
-
-    
-    
-    // Perform actions based on the selected value
-  switch (subname) {
-    case "ወተት":
-      cat1.style.display = 'none';
-      cat2.style.display = 'none';
-      cat3.style.display = 'none';
-      ct1.style.display = 'block';
-      ct2.style.display = 'block';
-      ct3.style.display = 'block';
-      ct4.style.display = 'block';
-      ct5.style.display = 'block';
-      ct6.style.display = 'block';
-      ct7.style.display = 'block';
-      ct8.style.display = 'block';
-      break;
-    case "ዳልጋ":
-      cat1.style.display = 'block';
-      cat2.style.display = 'block';
-      cat3.style.display = 'block';
-      ct1.style.display = 'none';
-      ct2.style.display = 'none';
-      ct3.style.display = 'none';
-      ct4.style.display = 'none';
-      ct5.style.display = 'none';
-      ct6.style.display = 'none';
-      ct7.style.display = 'none';
-      ct8.style.display = 'none';
-      break;
-
-    default:
-      cat1.style.display = 'none';
-      cat2.style.display = 'none';
-      cat3.style.display = 'none';
-      ct1.style.display = 'block';
-      ct2.style.display = 'block';
-      ct3.style.display = 'block';
-      ct4.style.display = 'block';
-      ct5.style.display = 'block';
-      ct6.style.display = 'block';
-      ct7.style.display = 'block';
-      ct8.style.display = 'block';
-      break;
-    
-  }
-
-}
-</script>
-
-
-
-
-<script>
+  $(function(){$('.select2bs4').select2({theme:'bootstrap4'});});
   function abWork(){
-    var works = document.getElementById("status").value;
-    var defl = document.getElementById("defl");
-    var farmer = document.getElementById("farmer");
-    var family = document.getElementById("family");
-    var farmer2 = document.getElementById("farmer2");
-    
-    // Perform actions based on the selected value
-  switch (works) {
-    case "አርሶ አደር":
-      defl.style.display = 'none';
-      farmer.style.display = 'block';
-      family.style.display = 'none';
-      farmer2.style.display = 'block';
-      break;
-    case "የአርሶ አደር ቤተሰብ":
-      defl.style.display = 'none';
-      farmer.style.display = 'none';
-      family.style.display = 'block';
-      farmer2.style.display = 'none';
-      break;
-    default:
-      defl.style.display = 'block';
-      farmer.style.display = 'none';
-      family.style.display = 'none';
-      farmer2.style.display = 'none';
-      break;
-    
+    var works=document.getElementById("status").value;
+    document.getElementById("defl").style.display  =(works=="LS")?"block":"none";
+    document.getElementById("farmer").style.display=(works=="አርሶ አደር")?"block":"none";
+    document.getElementById("family").style.display=(works=="የአርሶ አደር ቤተሰብ")?"block":"none";
   }
-
-}
-</script>
-<script>
   function lca(){
-    var ca0 = document.getElementById("ca0").value;
-    var ca1 = document.getElementById("ca1");
-    var ca1org = document.getElementById("ca1org");
-
-    var defl = document.getElementById("def0");
-    var defl = document.getElementById("defl");
-    var farmer = document.getElementById("farmer");
-    var family = document.getElementById("family");
-    var farmer2 = document.getElementById("farmer2");
-    
-    // Perform actions based on the selected value
-  switch (ca0) {
-    case "የማህበር":
-      ca1.style.display = 'block';
-      ca1org.style.display = 'none';
-      def0.style.display = 'none';
-      defl.style.display = 'none';
-      break;
-    case "በግል":
-      ca1.style.display = 'none';
-      ca1org.style.display = 'none';
-      def0.style.display = 'block';
-      defl.style.display = 'block';
-      break;
-    case "በተቋም":
-        ca1.style.display = 'none';
-        def0.style.display = 'none';
-        defl.style.display = 'none';
-        ca1org.style.display = 'block';
-        break;
-    default:
-      ca1.style.display = 'none';
-      ca1org.style.display = 'none';
-      def0.style.display = 'block';
-      defl.style.display = 'block';
-      break;
-    
+    var val=document.getElementById("ca0").value;
+    document.getElementById("ca1").style.display   =(val=="የማህበር")?"block":"none";
+    document.getElementById("ca1org").style.display=(val=="በተቋም")?"block":"none";
+    var isPrivate=(val=="በግል");
+    document.getElementById("def0").style.display            =isPrivate?"block":"none";
+    document.getElementById("defl").style.display            =isPrivate?"block":"none";
+    document.getElementById("private_section").style.display =isPrivate?"grid":"none";
+    document.getElementById("member_section_title").style.display=isPrivate?"flex":"none";
   }
-
-}
-
-
-
-
-// =============
-function lcal(){
-    var cal0 = document.getElementById("cal0").value;
-    var cal1 = document.getElementById("cal1");
-    var cal2 = document.getElementById("cal2");
-    var cal3 = document.getElementById("cal3");
-    var kr = document.getElementById("kr");
-    
-    // Perform actions based on the selected value
-  switch (cal0) {
-    case "በኬጅ":
-      cal1.style.display = 'block';
-      cal2.style.display = 'block';
-      cal3.style.display = 'block';
-      kr.disabled=true;
-      break;
-    case "በወለል":
-      cal1.style.display = 'none';
-      cal2.style.display = 'none';
-      cal3.style.display = 'none';
-      kr.disabled=false;
-      break;
-    default:
-    cal1.style.display = 'none';
-    cal2.style.display = 'none';
-    cal3.style.display = 'none';
-    kr.disabled=false;
-      break;
-    
-  }
-
-}
-</script>
-<script>
-  $(function () {
-    //Initialize Select2 Elements
-    $('.select2').select2()
-
-    //Initialize Select2 Elements
-    $('.select2bs4').select2({
-      theme: 'bootstrap4'
-    })
-
-    //Datemask dd/mm/yyyy
-    $('#datemask').inputmask('dd/mm/yyyy', { 'placeholder': 'dd/mm/yyyy' })
-    //Datemask2 mm/dd/yyyy
-    $('#datemask2').inputmask('mm/dd/yyyy', { 'placeholder': 'mm/dd/yyyy' })
-    //Money Euro
-    $('[data-mask]').inputmask()
-
-  
-
-   
-   
-    //Bootstrap Duallistbox
-    $('.duallistbox').bootstrapDualListbox()
-    $("input[data-bootstrap-switch]").each(function(){
-      $(this).bootstrapSwitch('state', $(this).prop('checked'));
-    })
-
-  })
-
-
-  document.addEventListener('DOMContentLoaded', function () {
-    window.stepper = new Stepper(document.querySelector('.bs-stepper'))
-  })
-
-
-var orgID = document.getElementById('organization').value;  //id
-
-fectch
-
-
-
-
-
 </script>
 </body>
 </html>
-<?php } ?>

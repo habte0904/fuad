@@ -12,11 +12,25 @@ if (empty($_SESSION['wadmin'])) {
 // ─── Permission Check ────────────────────────────────────────────────────────
 $can_edit = false;
 $can_delete = false;
-$u_status = '';
+$u_status     = '';
+$u_woreda_id  = 0;
+$u_wp_check   = '';
+$u_workplace  = '';
+$u_woredaname = '';
+
 if (!empty($uid)) {
-    $u_res = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_res = mysqli_query($con, "
+        SELECT u.userStatus, u.woreda_id, u.wp_check, u.workplace, w.woredaname 
+        FROM users u 
+        LEFT JOIN woreda w ON w.id = u.woreda_id 
+        WHERE u.id = '$uid' LIMIT 1
+    ");
     if ($u_res && $u_row = mysqli_fetch_assoc($u_res)) {
-        $u_status = $u_row['userStatus'] ?? '';
+        $u_status     = $u_row['userStatus'] ?? '';
+        $u_woreda_id  = (int)($u_row['woreda_id'] ?? 0);
+        $u_wp_check   = strtolower(trim($u_row['wp_check'] ?? ''));
+        $u_workplace  = $u_row['workplace'] ?? '';
+        $u_woredaname = $u_row['woredaname'] ?? '';
     }
     if ($u_status === 'admin') {
         $can_edit = true;
@@ -38,7 +52,7 @@ if (isset($_GET['del']) && !empty($_GET['del'])) {
         exit;
     }
     $del_id = intval($_GET['del']);
-    $owner_check = ($u_status === 'admin') ? "" : " AND user_id = '$uid'";
+    $owner_check = ($u_woreda_id > 0) ? " AND (woreda_id = '$u_woreda_id' OR user_id = '$uid')" : (($u_status === 'admin') ? "" : " AND user_id = '$uid'");
     $del_q = mysqli_query($con, "DELETE FROM l_association WHERE id = '$del_id' $owner_check");
     if ($del_q && mysqli_affected_rows($con) > 0) {
         header("Location: L_viewAssociation.php?del_ok=1&dmsg=" . urlencode("Association record deleted successfully."));
@@ -65,7 +79,7 @@ if (isset($_POST['update_assoc'])) {
     $year     = mysqli_real_escape_string($con, trim($_POST['association_year'] ?? ''));
     $worktype = mysqli_real_escape_string($con, trim($_POST['work_type'] ?? ''));
 
-    $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
+    $owner_check = ($u_woreda_id > 0) ? " AND (woreda_id = '$u_woreda_id' OR user_id = '$uid')" : (($u_status === 'admin') ? "" : " AND user_id = '$uid'");
     $up_sql = "UPDATE l_association SET 
         association_name     = '$name',
         association_type     = '$type',
@@ -92,20 +106,22 @@ if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 
 $page           = max(1, (int)($_GET['page'] ?? 1));
 $search         = trim($_GET['search'] ?? '');
-$filter_subcity = trim($_GET['subcity'] ?? '');
 $filter_work    = trim($_GET['work_type'] ?? '');
+$filter_year    = trim($_GET['year'] ?? '');
+$filter_zone    = trim($_GET['zone'] ?? '');
 
-// Build WHERE clause
-$where_parts = ["t.user_id = '$uid'"];
+// Build WHERE clause: ALWAYS enforce woreda filter for woreda users
+$where_parts = [];
+if ($u_woreda_id > 0) {
+    // User belongs to a specific woreda: view ONLY their woreda's data
+    $where_parts[] = "(t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')";
+} else {
+    $where_parts[] = "t.user_id = '$uid'";
+}
 
 if (!empty($search)) {
     $search_escaped = mysqli_real_escape_string($con, $search);
     $where_parts[] = "(t.association_name LIKE '%$search_escaped%' OR t.code LIKE '%$search_escaped%' OR t.work_phone LIKE '%$search_escaped%' OR t.work_zone LIKE '%$search_escaped%' OR t.work_type LIKE '%$search_escaped%')";
-}
-
-if (!empty($filter_subcity) && $filter_subcity !== 'All') {
-    $subcity_esc = mysqli_real_escape_string($con, $filter_subcity);
-    $where_parts[] = "t.subcity_id = '$subcity_esc'";
 }
 
 if (!empty($filter_work) && $filter_work !== 'All') {
@@ -113,15 +129,27 @@ if (!empty($filter_work) && $filter_work !== 'All') {
     $where_parts[] = "t.work_type = '$work_esc'";
 }
 
+if (!empty($filter_year) && $filter_year !== 'All') {
+    $year_esc = mysqli_real_escape_string($con, $filter_year);
+    $where_parts[] = "t.association_year = '$year_esc'";
+}
+
+if (!empty($filter_zone) && $filter_zone !== 'All') {
+    $zone_esc = mysqli_real_escape_string($con, $filter_zone);
+    $where_parts[] = "t.work_zone = '$zone_esc'";
+}
+
 $where_sql = !empty($where_parts) ? 'WHERE ' . implode(' AND ', $where_parts) : '';
 
 // ─── Instant CSV Export ─────────────────────────────────────────────────────
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     $export_query = mysqli_query($con, "
-        SELECT t.id, s.subcityname, w.woredaname, t.code, t.association_name, t.association_year, t.work_type, t.work_field, t.work_zone, t.work_phone
+        SELECT t.id, s.subcityname, COALESCE(w.woredaname, w2.woredaname) as woredaname, t.code, t.association_name, t.association_year, t.work_type, t.work_field, t.work_zone, t.work_phone
         FROM l_association t
+        LEFT JOIN users u ON u.id = t.user_id
         LEFT JOIN subcity s ON s.id = t.subcity_id
         LEFT JOIN woreda w ON w.id = t.woreda_id
+        LEFT JOIN woreda w2 ON w2.id = u.woreda_id
         $where_sql
         ORDER BY t.id DESC
     ");
@@ -153,7 +181,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
 }
 
 // ─── Total Count & Pagination ───────────────────────────────────────────────
-$count_result = mysqli_query($con, "SELECT COUNT(*) FROM l_association t $where_sql");
+$count_result = mysqli_query($con, "
+    SELECT COUNT(*) 
+    FROM l_association t 
+    LEFT JOIN users u ON u.id = t.user_id 
+    $where_sql
+");
 $total_rows   = (int)mysqli_fetch_row($count_result)[0];
 $total_pages  = max(1, ceil($total_rows / $per_page));
 $page         = min($page, $total_pages);
@@ -162,10 +195,12 @@ $offset       = ($page - 1) * $per_page;
 // ─── Fetch Associations with Subcity and Woreda ─────────────────────────────
 $associations = [];
 $q = mysqli_query($con, "
-    SELECT t.*, s.subcityname, w.woredaname
+    SELECT t.*, s.subcityname, COALESCE(w.woredaname, w2.woredaname) as woredaname
     FROM l_association t
+    LEFT JOIN users u ON u.id = t.user_id
     LEFT JOIN subcity s ON s.id = t.subcity_id
     LEFT JOIN woreda w ON w.id = t.woreda_id
+    LEFT JOIN woreda w2 ON w2.id = u.woreda_id
     $where_sql
     ORDER BY t.id DESC
     LIMIT $per_page OFFSET $offset
@@ -180,25 +215,54 @@ if ($q) {
 $stats_q = mysqli_query($con, "
     SELECT 
         COUNT(*) as total,
-        COUNT(DISTINCT subcity_id) as total_subcities,
-        COUNT(DISTINCT work_type) as total_types
+        COUNT(DISTINCT t.work_zone) as total_zones,
+        COUNT(DISTINCT t.work_type) as total_types
     FROM l_association t
+    LEFT JOIN users u ON u.id = t.user_id
     $where_sql
 ");
-$stats = mysqli_fetch_assoc($stats_q) ?: ['total' => 0, 'total_subcities' => 0, 'total_types' => 0];
+$stats = mysqli_fetch_assoc($stats_q) ?: ['total' => 0, 'total_zones' => 0, 'total_types' => 0];
 
-// Subcities list for filter
-$subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY subcityname");
-$subcities = [];
-while ($r = mysqli_fetch_assoc($subcities_q)) {
-    $subcities[] = $r;
-}
+// Woreda scope base condition for filter options
+$filter_base = ($u_woreda_id > 0) ? "WHERE (t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')" : "WHERE t.user_id = '$uid'";
 
-// Work types for filter
-$works_q = mysqli_query($con, "SELECT DISTINCT work_type FROM l_association WHERE work_type IS NOT NULL AND work_type != '' ORDER BY work_type");
+// Work types for filter (within current woreda)
+$works_q = mysqli_query($con, "
+    SELECT DISTINCT t.work_type 
+    FROM l_association t 
+    LEFT JOIN users u ON u.id = t.user_id 
+    $filter_base AND t.work_type IS NOT NULL AND t.work_type != '' 
+    ORDER BY t.work_type
+");
 $work_types = [];
 while ($w = mysqli_fetch_assoc($works_q)) {
     $work_types[] = $w['work_type'];
+}
+
+// Years for filter (within current woreda)
+$years_q = mysqli_query($con, "
+    SELECT DISTINCT t.association_year 
+    FROM l_association t 
+    LEFT JOIN users u ON u.id = t.user_id 
+    $filter_base AND t.association_year IS NOT NULL AND t.association_year != '' 
+    ORDER BY t.association_year DESC
+");
+$assoc_years = [];
+while ($y = mysqli_fetch_assoc($years_q)) {
+    $assoc_years[] = $y['association_year'];
+}
+
+// Zones for filter (within current woreda)
+$zones_q = mysqli_query($con, "
+    SELECT DISTINCT t.work_zone 
+    FROM l_association t 
+    LEFT JOIN users u ON u.id = t.user_id 
+    $filter_base AND t.work_zone IS NOT NULL AND t.work_zone != '' 
+    ORDER BY t.work_zone
+");
+$work_zones = [];
+while ($zn = mysqli_fetch_assoc($zones_q)) {
+    $work_zones[] = $zn['work_zone'];
 }
 ?>
 <!DOCTYPE html>
@@ -503,8 +567,8 @@ while ($w = mysqli_fetch_assoc($works_q)) {
             </div>
             <div class="d-flex gap-2 flex-wrap">
               <span class="stat-chip"><i class="fas fa-building mr-1"></i><?= number_format((int)$stats['total']) ?> Total</span>
-              <span class="stat-chip"><i class="fas fa-map-marker-alt mr-1"></i><?= number_format((int)$stats['total_subcities']) ?> Subcities</span>
-              <span class="stat-chip"><i class="fas fa-tags mr-1"></i><?= number_format((int)$stats['total_types']) ?> Work Types</span>
+              <span class="stat-chip"><i class="fas fa-map-marker-alt mr-1"></i><?= number_format((int)($stats['total_zones'] ?? 0)) ?> Zones</span>
+              <span class="stat-chip"><i class="fas fa-tags mr-1"></i><?= number_format((int)($stats['total_types'] ?? 0)) ?> Work Types</span>
             </div>
           </div>
 
@@ -516,15 +580,12 @@ while ($w = mysqli_fetch_assoc($works_q)) {
                 <input type="text" name="search" id="searchInput" placeholder="Search name, code, phone, zone…" value="<?= htmlspecialchars($search) ?>">
               </div>
 
-              <!-- Subcity Filter -->
-              <select name="subcity" onchange="document.getElementById('filterForm').submit()">
-                <option value="All">All Subcities</option>
-                <?php foreach ($subcities as $sb): ?>
-                  <option value="<?= $sb['id'] ?>" <?= $filter_subcity == $sb['id'] ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($sb['subcityname']) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
+              <!-- Woreda Tag Indicator -->
+              <?php if (!empty($u_woredaname)): ?>
+                <span class="stat-chip" style="background:#008785; color:#fff; border-radius:8px; padding:6px 12px; font-size:13px;" title="Data scoped to this Woreda">
+                  <i class="fas fa-map-marker-alt mr-1"></i>Woreda <?= htmlspecialchars($u_woredaname) ?>
+                </span>
+              <?php endif; ?>
 
               <!-- Work Type Filter -->
               <?php if (!empty($work_types)): ?>
@@ -533,6 +594,30 @@ while ($w = mysqli_fetch_assoc($works_q)) {
                   <?php foreach ($work_types as $wt): ?>
                     <option value="<?= htmlspecialchars($wt) ?>" <?= $filter_work === $wt ? 'selected' : '' ?>>
                       <?= htmlspecialchars($wt) ?>
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+              <?php endif; ?>
+
+              <!-- Association Year Filter -->
+              <?php if (!empty($assoc_years)): ?>
+                <select name="year" onchange="document.getElementById('filterForm').submit()">
+                  <option value="All">All Years</option>
+                  <?php foreach ($assoc_years as $yr): ?>
+                    <option value="<?= htmlspecialchars($yr) ?>" <?= $filter_year === $yr ? 'selected' : '' ?>>
+                      <?= htmlspecialchars($yr) ?>
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+              <?php endif; ?>
+
+              <!-- Work Zone Filter -->
+              <?php if (!empty($work_zones)): ?>
+                <select name="zone" onchange="document.getElementById('filterForm').submit()">
+                  <option value="All">All Zones</option>
+                  <?php foreach ($work_zones as $zn): ?>
+                    <option value="<?= htmlspecialchars($zn) ?>" <?= $filter_zone === $zn ? 'selected' : '' ?>>
+                      Zone <?= htmlspecialchars($zn) ?>
                     </option>
                   <?php endforeach; ?>
                 </select>
@@ -549,7 +634,7 @@ while ($w = mysqli_fetch_assoc($works_q)) {
                 <i class="fas fa-search"></i> Search
               </button>
 
-              <?php if (!empty($search) || ($filter_subcity !== '' && $filter_subcity !== 'All') || ($filter_work !== '' && $filter_work !== 'All')): ?>
+              <?php if (!empty($search) || ($filter_work !== '' && $filter_work !== 'All') || ($filter_year !== '' && $filter_year !== 'All') || ($filter_zone !== '' && $filter_zone !== 'All')): ?>
                 <a href="L_viewAssociation.php" class="btn-outline-brand">
                   <i class="fas fa-times"></i> Clear
                 </a>

@@ -26,14 +26,31 @@ if (isset($_POST['toggle_status']) && isset($_POST['user_id'])) {
     exit;
 }
 
+// ─── AJAX: Fetch woredas by subcity ──────────────────────────────────────────
+if (isset($_GET['get_woredas']) && isset($_GET['sc_id'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $sc_id = (int)$_GET['sc_id'];
+    $w_list = [];
+    if ($sc_id > 0) {
+        $wq = mysqli_query($con, "SELECT id, woredaname FROM woreda WHERE sc_id = '$sc_id' ORDER BY CAST(woredaname AS UNSIGNED), woredaname ASC");
+        while ($wr = mysqli_fetch_assoc($wq)) {
+            $w_list[] = $wr;
+        }
+    }
+    echo json_encode($w_list);
+    exit;
+}
+
 // ─── Server-side pagination & search ───────────────────────────────────────
 $per_page   = isset($_GET['per_page']) ? (int)$_GET['per_page'] : 25;
 if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 
-$page       = max(1, (int)($_GET['page'] ?? 1));
-$search     = trim($_GET['search'] ?? '');
-$filter_status   = $_GET['status'] ?? '';
+$page             = max(1, (int)($_GET['page'] ?? 1));
+$search           = trim($_GET['search'] ?? '');
+$filter_status    = $_GET['status'] ?? '';
 $filter_workplace = $_GET['workplace'] ?? '';
+$filter_sc        = isset($_GET['subcity']) ? (int)$_GET['subcity'] : 0;
+$filter_wd        = isset($_GET['woreda']) ? (int)$_GET['woreda'] : 0;
 
 // Build WHERE clause
 $where_parts = [];
@@ -73,6 +90,14 @@ if ($filter_workplace === 'ho') {
     $where_parts[] = "(u.wp_check = 'wd' OR u.woreda_id > 0)";
 }
 
+if ($filter_sc > 0) {
+    $where_parts[] = "(u.workplace = '$filter_sc' OR w.sc_id = '$filter_sc')";
+}
+
+if ($filter_wd > 0) {
+    $where_parts[] = "u.woreda_id = '$filter_wd'";
+}
+
 $where_sql = !empty($where_parts) ? 'WHERE ' . implode(' AND ', $where_parts) : '';
 
 // Total count
@@ -88,7 +113,7 @@ $total_pages  = max(1, ceil($total_rows / $per_page));
 $page         = min($page, $total_pages);
 $offset       = ($page - 1) * $per_page;
 
-// Fetch users with subcity join
+// Fetch users with subcity and woreda join
 $users = [];
 $q = mysqli_query($con, "
     SELECT u.*, s.subcityname, w.woredaname
@@ -116,6 +141,15 @@ $subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY 
 $subcities = [];
 while ($r = mysqli_fetch_assoc($subcities_q)) $subcities[] = $r;
 
+// Available woredas if subcity selected
+$active_woredas = [];
+if ($filter_sc > 0) {
+    $wq = mysqli_query($con, "SELECT id, woredaname FROM woreda WHERE sc_id = '$filter_sc' ORDER BY CAST(woredaname AS UNSIGNED), woredaname ASC");
+    while ($wr = mysqli_fetch_assoc($wq)) {
+        $active_woredas[] = $wr;
+    }
+}
+
 // ─── Reusable table and pagination renderer ──────────────────────────────────
 function renderUserTable($users, $offset, $per_page, $total_rows, $total_pages, $page, $search, $uid) {
     $nav_params = $_GET;
@@ -131,6 +165,7 @@ function renderUserTable($users, $offset, $per_page, $total_rows, $total_pages, 
           <th>User</th>
           <th>Email</th>
           <th>Role</th>
+          <th>Level</th>
           <th>Workplace</th>
           <th>Modules</th>
           <th>Status</th>
@@ -140,7 +175,7 @@ function renderUserTable($users, $offset, $per_page, $total_rows, $total_pages, 
       <tbody>
         <?php if (empty($users)): ?>
           <tr>
-            <td colspan="9">
+            <td colspan="10">
               <div class="no-results">
                 <i class="fas fa-search d-block"></i>
                 <p>No users found<?= !empty($search) ? ' for "'.htmlspecialchars($search).'"' : '' ?></p>
@@ -196,21 +231,42 @@ function renderUserTable($users, $offset, $per_page, $total_rows, $total_pages, 
                   <?= htmlspecialchars(ucfirst($role)) ?>
                 </span>
               </td>
+              <td>
+                <?php
+                  $wp_check = strtolower(trim($row['wp_check'] ?? ''));
+                  $woreda_id = (int)($row['woreda_id'] ?? 0);
+                  $workplace = trim($row['workplace'] ?? '');
+
+                  if ($wp_check === 'wd' || $woreda_id > 0) {
+                      echo '<span class="badge-level badge-level-wd"><i class="fas fa-map-marker-alt mr-1"></i>Woreda</span>';
+                  } elseif ($wp_check === 'sc' || (!empty($row['subcityname']) && $workplace !== 'Head Office')) {
+                      echo '<span class="badge-level badge-level-sc"><i class="fas fa-city mr-1"></i>Subcity</span>';
+                  } else {
+                      echo '<span class="badge-level badge-level-ho"><i class="fas fa-building mr-1"></i>Head Office</span>';
+                  }
+                ?>
+              </td>
               <td style="font-size:13px;">
                 <?php
-                  $workplace_display = '-';
                   $woreda_id = (int)($row['woreda_id'] ?? 0);
-                  $workplace  = $row['workplace'] ?? '';
-                  if ($woreda_id > 0 && !empty($row['subcityname'])) {
-                      $workplace_display = htmlspecialchars($row['subcityname']) . '<br><small class="text-muted">' . htmlspecialchars($row['woredaname'] ?? '') . '</small>';
-                  } elseif (!empty($row['subcityname'])) {
-                      $workplace_display = htmlspecialchars($row['subcityname']);
-                  } elseif ($workplace === 'Head Office' || $workplace === '' || $workplace === null) {
-                      $workplace_display = '<i class="fas fa-building mr-1" style="color:#008785;"></i>Head Office';
+                  $workplace  = trim($row['workplace'] ?? '');
+                  $sc_name   = $row['subcityname'] ?? '';
+                  $wd_name   = $row['woredaname'] ?? '';
+
+                  if ($woreda_id > 0 && !empty($sc_name)) {
+                      echo '<div style="font-weight:600; color:#1e293b;">' . htmlspecialchars($sc_name) . '</div>';
+                      echo '<div style="font-size:11.5px; color:#ea580c; display:inline-flex; align-items:center; gap:3px;">';
+                      echo '<i class="fas fa-map-pin" style="font-size:10px;"></i> Woreda ' . htmlspecialchars($wd_name ?: $woreda_id);
+                      echo '</div>';
+                  } elseif ($woreda_id > 0) {
+                      echo '<div style="font-size:12px; color:#ea580c; font-weight:600;"><i class="fas fa-map-pin mr-1"></i>Woreda ' . htmlspecialchars($wd_name ?: $woreda_id) . '</div>';
+                  } elseif (!empty($sc_name)) {
+                      echo '<div style="font-weight:600; color:#0369a1;"><i class="fas fa-city mr-1" style="font-size:11px;"></i>' . htmlspecialchars($sc_name) . '</div>';
+                  } elseif ($workplace === 'Head Office' || $workplace === '' || $workplace === null || $wp_check === 'ho') {
+                      echo '<span style="color:#008785; font-weight:600;"><i class="fas fa-building mr-1"></i>Head Office</span>';
                   } else {
-                      $workplace_display = htmlspecialchars($workplace);
+                      echo htmlspecialchars($workplace);
                   }
-                  echo $workplace_display;
                 ?>
               </td>
               <td>
@@ -311,7 +367,7 @@ if (isset($_GET['ajax'])) {
         'html' => $html,
         'total_rows' => $total_rows,
         'summary' => 'Total ' . number_format($total_rows) . ' users matching current filter',
-        'has_filters' => (!empty($search) || !empty($filter_status) || !empty($filter_workplace))
+        'has_filters' => (!empty($search) || !empty($filter_status) || !empty($filter_workplace) || $filter_sc > 0 || $filter_wd > 0)
     ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
@@ -407,6 +463,12 @@ if (isset($_GET['ajax'])) {
     .badge-inactive{ background:#fee2e2; color:#b91c1c; }
     .badge-module-on  { background:#dcfce7; color:#15803d; font-size:10px; padding:2px 6px; border-radius:4px; font-weight:700; }
     .badge-module-off { background:#f1f5f9; color:#94a3b8; font-size:10px; padding:2px 6px; border-radius:4px; font-weight:700; }
+
+    /* Work Level Badges */
+    .badge-level { display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:700; white-space:nowrap; }
+    .badge-level-ho { background:#e6f6f5; color:#008785; border:1px solid #b2e4e2; }
+    .badge-level-sc { background:#e0f2fe; color:#0284c7; border:1px solid #bae6fd; }
+    .badge-level-wd { background:#ffedd5; color:#ea580c; border:1px solid #fed7aa; }
 
     /* Avatar */
     .user-avatar { width:34px; height:34px; border-radius:50%; object-fit:cover;
@@ -514,6 +576,26 @@ if (isset($_GET['ajax'])) {
                 <option value="wd" <?= $filter_workplace==='wd' ? 'selected':'' ?>>Woreda</option>
               </select>
 
+              <!-- Specific Subcity filter -->
+              <select name="subcity" id="subcityFilter">
+                <option value="">All Subcities</option>
+                <?php foreach ($subcities as $sc): ?>
+                  <option value="<?= $sc['id'] ?>" <?= $filter_sc == (int)$sc['id'] ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($sc['subcityname']) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+
+              <!-- Dynamic Woreda filter -->
+              <select name="woreda" id="woredaFilter" <?= empty($active_woredas) && $filter_sc == 0 ? 'disabled' : '' ?>>
+                <option value="">All Woredas</option>
+                <?php foreach ($active_woredas as $wd_item): ?>
+                  <option value="<?= $wd_item['id'] ?>" <?= $filter_wd == (int)$wd_item['id'] ? 'selected' : '' ?>>
+                    Woreda <?= htmlspecialchars($wd_item['woredaname']) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+
               <select name="per_page" id="perPageFilter">
                 <?php foreach ([10,25,50,100] as $pp): ?>
                   <option value="<?=$pp?>" <?=$per_page==$pp?'selected':''?>><?=$pp?> per page</option>
@@ -524,7 +606,7 @@ if (isset($_GET['ajax'])) {
                 <i class="fas fa-search mr-1"></i>Search
               </button>
 
-              <a href="viewUsers.php" class="btn-outline-brand" id="clearFilterBtn" style="<?= (!empty($search) || !empty($filter_status) || !empty($filter_workplace)) ? 'display:inline-flex;' : 'display:none;' ?> align-items:center;">
+              <a href="viewUsers.php" class="btn-outline-brand" id="clearFilterBtn" style="<?= (!empty($search) || !empty($filter_status) || !empty($filter_workplace) || $filter_sc > 0 || $filter_wd > 0) ? 'display:inline-flex;' : 'display:none;' ?> align-items:center;">
                 <i class="fas fa-times mr-1"></i>Clear
               </a>
 
@@ -683,11 +765,53 @@ if (isset($_GET['ajax'])) {
     performSearch(true, 1);
   });
 
-  // Dropdown filter changes (status, workplace, per_page)
-  filterForm.querySelectorAll('select').forEach(function (sel) {
-    sel.addEventListener('change', function () {
-      performSearch(true, 1);
+  var subcityFilter  = document.getElementById('subcityFilter');
+  var woredaFilter   = document.getElementById('woredaFilter');
+
+  // Dynamically load woredas when subcity selection changes
+  if (subcityFilter && woredaFilter) {
+    subcityFilter.addEventListener('change', function () {
+      var scId = subcityFilter.value;
+      woredaFilter.innerHTML = '<option value="">All Woredas</option>';
+
+      if (!scId) {
+        woredaFilter.disabled = true;
+        performSearch(true, 1);
+        return;
+      }
+
+      woredaFilter.disabled = true;
+      fetch('viewUsers.php?get_woredas=1&sc_id=' + encodeURIComponent(scId))
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          if (Array.isArray(data) && data.length > 0) {
+            data.forEach(function (wd) {
+              var opt = document.createElement('option');
+              opt.value = wd.id;
+              opt.textContent = 'Woreda ' + wd.woredaname;
+              woredaFilter.appendChild(opt);
+            });
+            woredaFilter.disabled = false;
+          } else {
+            woredaFilter.disabled = true;
+          }
+        })
+        .catch(function (err) {
+          console.error('Error fetching woredas:', err);
+        })
+        .finally(function () {
+          performSearch(true, 1);
+        });
     });
+  }
+
+  // Dropdown filter changes (status, workplace, woreda, per_page)
+  filterForm.querySelectorAll('select').forEach(function (sel) {
+    if (sel.id !== 'subcityFilter') {
+      sel.addEventListener('change', function () {
+        performSearch(true, 1);
+      });
+    }
   });
 
   // Reset/Clear toolbar button
@@ -700,6 +824,12 @@ if (isset($_GET['ajax'])) {
       var wSel = document.getElementById('workplaceFilter');
       if (sSel) sSel.value = '';
       if (wSel) wSel.value = '';
+      if (subcityFilter) subcityFilter.value = '';
+      if (woredaFilter) {
+        woredaFilter.innerHTML = '<option value="">All Woredas</option>';
+        woredaFilter.value = '';
+        woredaFilter.disabled = true;
+      }
       performSearch(true, 1);
     });
   }

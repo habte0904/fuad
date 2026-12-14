@@ -268,6 +268,7 @@ if(strlen($_SESSION['hoadmin'])==0)
                     <th>የአበት ስም</th>
                     <th>ኢሜል</th>
                     <th>ያለበት ሁኔታ</th>
+                    <th>ደረጃ</th>
                     <th>የስራ ቦታ</th>
                     <th>እጸዋት ልማት</th>
                     <th>እንስሳት ልማት</th>
@@ -290,6 +291,19 @@ if(strlen($_SESSION['hoadmin'])==0)
                     <td><?php echo htmlentities($row['lastname']);?></td>
                     <td><?php echo htmlentities($row['email']);?></td>
                     <td><?php echo htmlentities($row['userStatus']);?></td>
+                    <td>
+                      <?php
+                        $wp_check = strtolower(trim($row['wp_check'] ?? ''));
+                        $w_id = (int)($row['woreda_id'] ?? 0);
+                        if ($wp_check === 'wd' || $w_id > 0) {
+                            echo '<span class="badge badge-warning"><i class="fas fa-map-marker-alt mr-1"></i>ወረዳ</span>';
+                        } elseif ($wp_check === 'sc' || (!empty($row['workplace']) && $row['workplace'] !== 'Head Office')) {
+                            echo '<span class="badge badge-info"><i class="fas fa-city mr-1"></i>ክፍለ ከተማ</span>';
+                        } else {
+                            echo '<span class="badge badge-success"><i class="fas fa-building mr-1"></i>ዋና መ/ቤት</span>';
+                        }
+                      ?>
+                    </td>
                     <td>
                     <?php 
                     $n = $row['workplace'];

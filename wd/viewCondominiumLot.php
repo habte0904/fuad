@@ -29,20 +29,32 @@ if (empty($_SESSION['wadmin'])) { header('location:../index.php'); exit; }
 $per_page = in_array((int)($_GET['per_page']??25),[10,25,50,100])?(int)($_GET['per_page']??25):25;
 $page = max(1,(int)($_GET['page']??1));
 $search = trim($_GET['search']??'');
-$st = mysqli_query($con,"SELECT woreda_id FROM users WHERE id='$uid' LIMIT 1");
-$ns = mysqli_fetch_assoc($st); $woredas = $ns['woreda_id']??0;
-$where_parts = ["t.users_id='$uid'","t.woreda_id='$woredas'"];
-if(!empty($search)){$se=mysqli_real_escape_string($con,$search);$where_parts[]="(t.code LIKE '%$se%' OR t.registered_status LIKE '%$se%' OR t.condominium_site LIKE '%$se%' OR t.block_no LIKE '%$se%')";}
+// Woreda-scoped filter: show records for this user's woreda OR entered by this user
+$uw_res = mysqli_query($con,"SELECT userStatus, woreda_id FROM users WHERE id='$uid' LIMIT 1");
+$uw_row = mysqli_fetch_assoc($uw_res);
+$woredas = (int)($uw_row['woreda_id'] ?? 0);
+if ($woredas > 0) $where_parts = ["(t.woreda_id='$woredas' OR t.users_id='$uid')"];
+else $where_parts = ["t.users_id='$uid'"];
+if(!empty($search)){$se=mysqli_real_escape_string($con,$search);$where_parts[]="(t.FARMER_ID LIKE '%$se%' OR t.registered_status LIKE '%$se%' OR t.SITE_NAME LIKE '%$se%' OR t.BUILDING_NAME LIKE '%$se%' OR COALESCE(f.fullname,ff.fullname,'') LIKE '%$se%')";}
 $where_sql = 'WHERE '.implode(' AND ',$where_parts);
+$joins_sql = "FROM condominium_lot t
+    LEFT JOIN subcity s ON t.subcity_id = s.id
+    LEFT JOIN woreda w ON t.woreda_id = w.id
+    LEFT JOIN farmersdb f ON (t.registered_status = 'አርሶ አደር' AND f.reg_code_no = t.FARMER_ID)
+    LEFT JOIN farmerfamilydb ff ON (t.registered_status = 'የአርሶ አደር ቤተሰብ' AND ff.reg_code_no = t.FARMER_ID)";
+$select_cols = "t.*, s.subcityname, w.woredaname,
+    COALESCE(f.fullname, ff.fullname) AS beneficiary_name,
+    COALESCE(f.gender, ff.gender) AS beneficiary_gender,
+    CASE WHEN ff.id IS NOT NULL THEN ff.relationship ELSE '' END AS beneficiary_relationship";
 if(isset($_GET['export'])&&$_GET['export']==='csv'){
-  $eq=mysqli_query($con,"SELECT t.* FROM condominium_lot t $where_sql ORDER BY t.id DESC");
+  $eq=mysqli_query($con,"SELECT $select_cols $joins_sql $where_sql ORDER BY t.id DESC");
   header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename=condominium_'.date('Y-m-d_His').'.csv');
-  $o=fopen('php://output','w');fprintf($o,chr(0xEF).chr(0xBB).chr(0xBF));fputcsv($o,['#','Code','Status','Site','Block No','House No','Floor No','Sqm']);
-  $n=0;while($r=mysqli_fetch_assoc($eq)){$n++;fputcsv($o,[$n,$r['code']??'',$r['registered_status']??'',$r['condominium_site']??'',$r['block_no']??'',$r['house_no']??'',$r['floor_no']??'',$r['square_m']??'']);}fclose($o);exit;
+  $o=fopen('php://output','w');fprintf($o,chr(0xEF).chr(0xBB).chr(0xBF));fputcsv($o,['#','Subcity','Woreda','Status','Seq No','Farmer Code','Beneficiary Name','Gender','Relationship','Special Treatment','House Type','House No','Floor No','Building','Site Name']);
+  $n=0;while($r=mysqli_fetch_assoc($eq)){$n++;fputcsv($o,[$n,$r['subcityname']??'',$r['woredaname']??'',$r['registered_status']??'',$r['SEQUENCE_NUMBER']??'',$r['FARMER_ID']??'',$r['beneficiary_name']??'',$r['beneficiary_gender']??'',$r['beneficiary_relationship']??'',$r['SPECIAL_TREATMENT']??'',$r['HOUSE_TYPE']??'',$r['HOUSE_NUMBER']??'',$r['FLOOR_NUMBER']??'',$r['BUILDING_NAME']??'',$r['SITE_NAME']??'']);}fclose($o);exit;
 }
-$count_result=mysqli_query($con,"SELECT COUNT(*) FROM condominium_lot t $where_sql");
+$count_result=mysqli_query($con,"SELECT COUNT(*) $joins_sql $where_sql");
 $total_rows=(int)mysqli_fetch_row($count_result)[0];$total_pages=max(1,ceil($total_rows/$per_page));$page=min($page,$total_pages);$offset=($page-1)*$per_page;
-$records=[];$q=mysqli_query($con,"SELECT t.* FROM condominium_lot t $where_sql ORDER BY t.id DESC LIMIT $per_page OFFSET $offset");
+$records=[];$q=mysqli_query($con,"SELECT $select_cols $joins_sql $where_sql ORDER BY t.id DESC LIMIT $per_page OFFSET $offset");
 if($q)while($r=mysqli_fetch_assoc($q))$records[]=$r;
 $page_title='Condominium Lot Records';$page_subtitle='DFR Management &bull; Condominium Registry';
 
@@ -219,21 +231,29 @@ $eid = intval($_POST["dfr_id"]);
           </form>
           <div class="table-wrap">
             <table class="modern">
-              <thead><tr><th>#</th><th>Code</th><th>Status</th><th>Site</th><th>Block No</th><th>House No</th><th>Floor No</th><th>Sqm</th><th style="text-align:center;">Action</th></tr></thead>
+              <thead><tr><th>#</th><th>Subcity</th><th>Woreda</th><th>Status</th><th>Seq No</th><th>Farmer Code</th><th>Beneficiary Name</th><th>Gender</th><th>Relationship</th><th>Special Treatment</th><th>House Type</th><th>House No</th><th>Floor No</th><th>Building</th><th>Site Name</th><th style="text-align:center;">Action</th></tr></thead>
               <tbody>
                 <?php if(empty($records)): ?>
-                  <tr><td colspan="9"><div class="no-results"><i class="fas fa-building d-block"></i><p>No records found<?= !empty($search)?' for &ldquo;'.htmlspecialchars($search).'&rdquo;':'' ?></p></div></td></tr>
+                  <tr><td colspan="16"><div class="no-results"><i class="fas fa-building d-block"></i><p>No records found<?= !empty($search)?' for &ldquo;'.htmlspecialchars($search).'&rdquo;':'' ?></p></div></td></tr>
                 <?php else: ?>
                   <?php $rn=$offset; foreach($records as $row): $rn++; ?>
                     <tr>
                       <td class="text-muted" style="font-size:12px;"><?= $rn ?></td>
-                      <td><code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:11.5px;"><?= htmlspecialchars($row['code']??'-') ?></code></td>
+                      <td><span class="badge-pill badge-subcity"><?= htmlspecialchars($row['subcityname']??'-') ?></span></td>
+                      <td><span class="badge-pill badge-woreda"><?= htmlspecialchars($row['woredaname']??'-') ?></span></td>
                       <td><span class="badge-pill badge-status"><?= htmlspecialchars($row['registered_status']??'-') ?></span></td>
-                      <td><?= htmlspecialchars($row['condominium_site']??'-') ?></td>
-                      <td><?= htmlspecialchars($row['block_no']??'-') ?></td>
-                      <td><?= htmlspecialchars($row['house_no']??'-') ?></td>
-                      <td><?= htmlspecialchars($row['floor_no']??'-') ?></td>
-                      <td><?= htmlspecialchars($row['square_m']??'-') ?></td>
+                      <td><code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:11.5px;"><?= htmlspecialchars($row['SEQUENCE_NUMBER']??'-') ?></code></td>
+                      <td><code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:11.5px;"><?= htmlspecialchars($row['FARMER_ID']??'-') ?></code></td>
+                      <td style="font-weight:600;color:#0f172a;"><?= htmlspecialchars($row['beneficiary_name']??'N/A') ?></td>
+                      <?php $gb=strtolower($row['beneficiary_gender']??'')==='female'?'badge-female':'badge-male'; ?>
+                      <td><span class="badge-pill <?= $gb ?>"><?= htmlspecialchars(ucfirst($row['beneficiary_gender']??'-')) ?></span></td>
+                      <td><?= htmlspecialchars($row['beneficiary_relationship']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['SPECIAL_TREATMENT']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['HOUSE_TYPE']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['HOUSE_NUMBER']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['FLOOR_NUMBER']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['BUILDING_NAME']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['SITE_NAME']??'-') ?></td>
                       <td style="text-align:center;white-space:nowrap;">
                         <?php if ($can_edit): ?>
 <button type="button" class="btn-tbl-action edit" title="Quick Edit" onclick="dfrOpen(this)"

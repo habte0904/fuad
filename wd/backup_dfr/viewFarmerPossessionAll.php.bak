@@ -4,6 +4,28 @@ error_reporting(0);
 include('../database/includes/config.php');
 
 $uid = $_SESSION['id'] ?? '';
+/* DFR_PERMISSION_RESOLVED *//* DFR_BUTTONS_GUARDED */
+// ─── DFR Permission Resolution ───────────────────────────────────────────────
+$can_edit   = false;
+$can_delete = false;
+if (!empty($uid)) {
+    $u_res   = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_row   = mysqli_fetch_assoc($u_res);
+    $u_status = $u_row['userStatus'] ?? '';
+    if ($u_status === 'admin') {
+        $can_edit   = true;
+        $can_delete = true;
+    } else {
+        $p_res = mysqli_query($con, "SELECT can_edit, can_delete FROM permissions1 WHERE users_id = '$uid' LIMIT 1");
+        if ($p_res && mysqli_num_rows($p_res) > 0) {
+            $p_row      = mysqli_fetch_assoc($p_res);
+            $can_edit   = ($p_row['can_edit']   === 'on');
+            $can_delete = ($p_row['can_delete']  === 'on');
+        }
+    }
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 if (empty($_SESSION['wadmin'])) {
     header('location:../index.php');
     exit;
@@ -132,6 +154,40 @@ $subcities = [];
 while ($r = mysqli_fetch_assoc($subcities_q)) {
     $subcities[] = $r;
 }
+
+/* DFR_DEL_GUARDED */
+session_write_close(); session_start();
+if (!empty($_GET["dfr_del"]) && !$can_delete) {
+    $_SESSION["dfr_flash"] = '<div class="flash-dfr err"><i class="fas fa-ban"></i> Permission denied: You cannot delete records.</div>';
+    header('Location: viewFarmerPossessionAll.php'); exit;
+}
+
+/* DFR_POSSESSION_DONE */
+session_write_close(); session_start();
+if (isset($_GET["dfr_del"]) && !empty($_GET["dfr_del"])) {
+    $del_id = intval($_GET["dfr_del"]);
+    mysqli_query($con, "DELETE FROM farmerlandpossessiondb WHERE id='$del_id' AND users_id='$uid'");
+    $_SESSION["dfr_flash"] = '<div class="flash-dfr ok"><i class="fas fa-check-circle"></i> Possession record deleted.</div>';
+    header("Location: viewFarmerPossessionAll.php"); exit;
+}
+if (isset($_POST["dfr_update"]) && $_POST["dfr_update"] === "farmerpossession") {
+    
+    if (!$can_edit) {
+        $_SESSION['dfr_flash'] = '<div class="flash-dfr err"><i class="fas fa-exclamation-triangle"></i> You do not have permission to edit records.</div>';
+        header('Location: ' . basename($_SERVER['PHP_SELF'])); exit;
+    }
+$eid = intval($_POST["dfr_id"]);
+    $pn = mysqli_real_escape_string($con, $_POST["project_name_launched"] ?? "");
+    $la = mysqli_real_escape_string($con, $_POST["land_area"] ?? "");
+    $lt = mysqli_real_escape_string($con, $_POST["taken_land_type"] ?? "");
+    $cs = mysqli_real_escape_string($con, $_POST["compensation_status"] ?? "");
+    $ss = mysqli_real_escape_string($con, $_POST["substitute_status"] ?? "");
+    $yd = mysqli_real_escape_string($con, $_POST["year_date"] ?? "");
+    mysqli_query($con, "UPDATE farmerlandpossessiondb SET project_name_launched='$pn',land_area='$la',taken_land_type='$lt',compensation_status='$cs',substitute_status='$ss',year_date='$yd' WHERE id='$eid' AND users_id='$uid'");
+    $_SESSION["dfr_flash"] = '<div class="flash-dfr ok"><i class="fas fa-check-circle"></i> Possession record updated.</div>';
+    header("Location: viewFarmerPossessionAll.php"); exit;
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -233,7 +289,39 @@ while ($r = mysqli_fetch_assoc($subcities_q)) {
     .no-results { text-align:center; padding:48px 20px; color:var(--muted); }
     .no-results i { font-size:36px; margin-bottom:12px; color:#cbd5e1; }
     .no-results p { font-size:14px; margin:0; }
-  </style>
+  
+    /* ─── DFR Edit Modal ─── */
+    .dfr-overlay{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(15,23,42,.55);z-index:9998;backdrop-filter:blur(3px);align-items:center;justify-content:center;}
+    .dfr-overlay.show{display:flex;}
+    .dfr-modal{background:#fff;border-radius:16px;width:94%;max-width:720px;max-height:90vh;overflow-y:auto;box-shadow:0 25px 60px rgba(15,23,42,.25);animation:dfrSlide .25s ease;}
+    @keyframes dfrSlide{from{transform:translateY(-30px);opacity:0;}to{transform:translateY(0);opacity:1;}}
+    .dfr-mhead{background:linear-gradient(135deg,#0f766e,#008785,#0d9488);padding:20px 24px;border-radius:16px 16px 0 0;display:flex;align-items:center;gap:14px;}
+    .dfr-mhead .dfr-icon{width:46px;height:46px;background:rgba(255,255,255,.18);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;}
+    .dfr-mhead .dfr-title h5{color:#fff;margin:0;font-size:16px;font-weight:700;}
+    .dfr-mhead .dfr-title p{color:rgba(255,255,255,.8);margin:0;font-size:12.5px;}
+    .dfr-mclose{margin-left:auto;background:rgba(255,255,255,.18);border:none;border-radius:8px;width:36px;height:36px;color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+    .dfr-mclose:hover{background:rgba(255,255,255,.35);}
+    .dfr-mbody{padding:22px 24px;}
+    .dfr-section{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;margin-bottom:16px;}
+    .dfr-section h6{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:#64748b;margin:0 0 14px;}
+    .dfr-row{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+    .dfr-row.c1{grid-template-columns:1fr;}
+    .dfr-row.c3{grid-template-columns:1fr 1fr 1fr;}
+    .dfr-fg{display:flex;flex-direction:column;gap:5px;}
+    .dfr-fg label{font-size:12px;font-weight:700;color:#374151;}
+    .dfr-fg input,.dfr-fg select,.dfr-fg textarea{border:1.5px solid #e2e8f0;border-radius:8px;padding:8px 12px;font-size:13px;color:#0f172a;background:#fff;transition:border-color .2s;outline:none;width:100%;box-sizing:border-box;}
+    .dfr-fg input:focus,.dfr-fg select:focus{border-color:#0d9488;box-shadow:0 0 0 3px rgba(13,148,136,.1);}
+    .dfr-mfoot{padding:16px 24px;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;gap:10px;}
+    .btn-dfr-save{background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;border:none;border-radius:10px;padding:10px 28px;font-size:13px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:all .2s;}
+    .btn-dfr-save:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(13,148,136,.35);}
+    .btn-dfr-cancel{background:#f1f5f9;color:#64748b;border:none;border-radius:10px;padding:10px 20px;font-size:13px;font-weight:600;cursor:pointer;}
+    .btn-dfr-cancel:hover{background:#e2e8f0;}
+    .flash-dfr{padding:10px 18px;border-radius:10px;margin:10px 20px;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:10px;}
+    .flash-dfr.ok{background:#d1fae5;color:#065f46;border:1px solid #a7f3d0;}
+    .flash-dfr.err{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;}
+    @media(max-width:640px){.dfr-row,.dfr-row.c3{grid-template-columns:1fr;}}
+
+</style>
 </head>
 <body class="hold-transition sidebar-mini">
 <div class="wrapper">
@@ -242,6 +330,7 @@ while ($r = mysqli_fetch_assoc($subcities_q)) {
 
   <div class="content-wrapper">
     <div class="content-header pb-0">
+    <?php if (!empty($_SESSION["dfr_flash"])) { echo $_SESSION["dfr_flash"]; unset($_SESSION["dfr_flash"]); } ?>
       <div class="container-fluid">
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
           <div>
@@ -411,6 +500,23 @@ while ($r = mysqli_fetch_assoc($subcities_q)) {
                           <?= htmlspecialchars($row['substitute_status'] ?: '-') ?>
                         </span>
                       </td>
+                      <td style="text-align:center;white-space:nowrap;">
+                        <?php if ($can_edit): ?>
+<button type="button" class="btn-tbl-action edit" title="Edit" onclick="dfrOpen(this)"
+                          data-id="<?= $row['id'] ?>"
+                          data-project_name_launched="<?= htmlspecialchars($row['project_name_launched']??'',ENT_QUOTES) ?>"
+                          data-land_area="<?= htmlspecialchars($row['land_area']??'',ENT_QUOTES) ?>"
+                          data-taken_land_type="<?= htmlspecialchars($row['taken_land_type']??'',ENT_QUOTES) ?>"
+                          data-compensation_status="<?= htmlspecialchars($row['compensation_status']??'',ENT_QUOTES) ?>"
+                          data-substitute_status="<?= htmlspecialchars($row['substitute_status']??'',ENT_QUOTES) ?>"
+                          data-year_date="<?= htmlspecialchars($row['year_date']??'',ENT_QUOTES) ?>">
+                          <i class="fas fa-edit"></i></button>
+<?php endif; ?>
+                        <?php if ($can_delete): ?>
+                          <a href="viewFarmerPossessionAll.php?dfr_del=<?= $row['id'] ?>" class="btn-tbl-action del" title="Delete" onclick="return confirm('Delete this possession record?')"><i class="fas fa-trash-alt"></i></a>
+                          <?php endif; ?>
+<?php if (!$can_edit && !$can_delete): ?><span class="text-muted" style="font-size:11px;">View only</span><?php endif; ?>
+</td>
                     </tr>
                   <?php endforeach; ?>
                 <?php endif; ?>
@@ -483,5 +589,47 @@ document.getElementById('searchInput').addEventListener('input', function () {
   }, 400);
 });
 </script>
+
+<!-- DFR Possession Modal -->
+<div class="dfr-overlay" id="dfrOverlay">
+<div class="dfr-modal">
+  <div class="dfr-mhead">
+    <div class="dfr-icon">🌾</div>
+    <div class="dfr-title"><h5>Edit Land Possession</h5><p>Update land possession record</p></div>
+    <button class="dfr-mclose" onclick="dfrClose()"><i class="fas fa-times"></i></button>
+  </div>
+  <form method="POST" action="viewFarmerPossessionAll.php">
+  <input type="hidden" name="dfr_update" value="farmerpossession">
+  <input type="hidden" name="dfr_id" id="dfr_id">
+  <div class="dfr-mbody">
+    <div class="dfr-section"><h6>🌾 Land &amp; Project Info</h6>
+      <div class="dfr-row c1">
+        <div class="dfr-fg"><label>Project Name Launched</label><input type="text" name="project_name_launched" id="d_project_name_launched"></div>
+      </div>
+      <div class="dfr-row">
+        <div class="dfr-fg"><label>Land Area (Sq.m)</label><input type="text" name="land_area" id="d_land_area"></div>
+        <div class="dfr-fg"><label>Taken Land Type</label><input type="text" name="taken_land_type" id="d_taken_land_type"></div>
+      </div>
+      <div class="dfr-row">
+        <div class="dfr-fg"><label>Compensation Status</label><select name="compensation_status" id="d_compensation_status"><option value="">Select</option><option>Full</option><option>Partial</option><option>None</option></select></div>
+        <div class="dfr-fg"><label>Substitute Status</label><select name="substitute_status" id="d_substitute_status"><option value="">Select</option><option>Provided</option><option>Pending</option><option>None</option></select></div>
+      </div>
+      <div class="dfr-row c1">
+        <div class="dfr-fg"><label>Year Date</label><input type="text" name="year_date" id="d_year_date"></div>
+      </div>
+    </div>
+  </div>
+  <div class="dfr-mfoot">
+    <button type="button" class="btn-dfr-cancel" onclick="dfrClose()"><i class="fas fa-times"></i> Cancel</button>
+    <button type="submit" class="btn-dfr-save"><i class="fas fa-save"></i> Save Changes</button>
+  </div>
+  </form>
+</div></div>
+<script>
+function dfrOpen(b){var d=b.dataset;document.getElementById("dfr_id").value=d.id;document.getElementById("d_project_name_launched").value=d.project_name_launched||"";document.getElementById("d_land_area").value=d.land_area||"";document.getElementById("d_taken_land_type").value=d.taken_land_type||"";document.getElementById("d_compensation_status").value=d.compensation_status||"";document.getElementById("d_substitute_status").value=d.substitute_status||"";document.getElementById("d_year_date").value=d.year_date||"";document.getElementById("dfrOverlay").classList.add("show");}
+function dfrClose(){document.getElementById("dfrOverlay").classList.remove("show");}
+document.getElementById("dfrOverlay").addEventListener("click",function(e){if(e.target===this)dfrClose();});
+</script>
+
 </body>
 </html>

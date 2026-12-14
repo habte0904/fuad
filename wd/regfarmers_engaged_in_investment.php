@@ -1,86 +1,98 @@
-﻿<?php
-session_start();
+<?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
 error_reporting(0);
 include('../database/includes/config.php');
 
-$errormsg  = "";
-$successmsg = "";
-$uid = $_SESSION['id'];
-$unclaimed_k = 0;
-$count = 0;
+$errormsg           = "";
+$successmsg         = "";
+$uid                = $_SESSION['id'] ?? '';
+$unclaimed_k        = 0;
+$count              = 0;
+$familyn2           = '';
+$RegisteredStatus   = 'አርሶ አደር';
+$sector_engaged_in  = '';
+$year_started_work  = '';
+$land_area          = '';
+$with_map           = '';
+$registered_capital = '';
+$investment_status  = '';
+$phone              = '';
 
-if (strlen($_SESSION['wadmin']) == 0) {
+if (empty($_SESSION['wadmin']) || empty($uid)) {
     header('location:../index.php');
     exit;
 } else {
-    $st = mysqli_query($con, "SELECT * FROM users WHERE id='$uid'");
+    $st = mysqli_query($con, "SELECT woreda_id, workplace FROM users WHERE id='$uid' LIMIT 1");
     $ns = mysqli_fetch_array($st);
     $woreda_id  = $ns['woreda_id']  ?? '';
     $subcity_id = $ns['workplace']  ?? '';
 
     if (isset($_POST['nextPage'])) {
-        $familyn1           = $_POST['familyn1']           ?? '';
-        $familyn2           = $_POST['familyn2']           ?? '';
-        $RegisteredStatus   = $_POST['RegisteredStatus']   ?? '';
-        $sector_engaged_in  = $_POST['sector_engaged_in']  ?? '';
-        $year_started_work  = $_POST['year_started_work']  ?? '';
-        $land_area          = $_POST['land_area']          ?? '';
-        $with_map           = $_POST['with_map']           ?? '';
-        $registered_capital = $_POST['registered_capital'] ?? '';
-        $investment_status  = $_POST['investment_status']  ?? '';
-        $phone              = $_POST['phone']              ?? '';
-        $familyname = '';
+        $familyn2           = trim($_POST['familyn2'] ?? '');
+        $RegisteredStatus   = 'አርሶ አደር'; // Only farmers
+        $sector_engaged_in  = trim($_POST['sector_engaged_in'] ?? '');
+        $year_started_work  = trim($_POST['year_started_work'] ?? '');
+        $land_area_raw      = trim($_POST['land_area'] ?? '');
+        $land_area          = is_numeric($land_area_raw) ? (float)$land_area_raw : 0;
+        $with_map           = trim($_POST['with_map'] ?? '');
+        $registered_capital = trim($_POST['registered_capital'] ?? '');
+        $investment_status  = trim($_POST['investment_status'] ?? '');
+        $phone              = trim($_POST['phone'] ?? '');
+        $familyname         = $familyn2;
 
-        if ($RegisteredStatus == "የአርሶ አደር ቤተሰብ") {
-            $familyname = $familyn1;
-            $st2 = mysqli_query($con, "SELECT * FROM farmerfamilydb WHERE id='$familyname'");
+        if (!empty($familyname)) {
+            $st2 = mysqli_query($con, "SELECT * FROM farmersdb WHERE id='$familyname' LIMIT 1");
             $ns2 = mysqli_fetch_array($st2);
-            $farmerIDs = $ns2['farmers_id'];
-            $uncl1 = mysqli_query($con, "SELECT * FROM farmer_unclaimed_possession WHERE farmer_id='$farmerIDs'");
-            while ($rc = mysqli_fetch_array($uncl1)) { $unclaimed_k += $rc['land_area']; }
-            $uncl2 = mysqli_query($con, "SELECT * FROM farmers_engaged_in_investment WHERE family_id='$farmerIDs' AND registered_status='$RegisteredStatus'");
-            while ($rca = mysqli_fetch_array($uncl2)) { $count += $rca['land_area']; }
-            $count = $unclaimed_k - $count;
-        }
-        if ($RegisteredStatus == "አርሶ አደር") {
-            $familyname = $familyn2;
-            $st2 = mysqli_query($con, "SELECT * FROM farmersdb WHERE id='$familyname'");
-            $ns2 = mysqli_fetch_array($st2);
-            $uncl1 = mysqli_query($con, "SELECT * FROM farmer_unclaimed_possession WHERE farmer_id='$familyname'");
-            while ($rc = mysqli_fetch_array($uncl1)) { $unclaimed_k += $rc['land_area']; }
-            $uncl2 = mysqli_query($con, "SELECT * FROM farmers_engaged_in_investment WHERE family_id='$familyname' AND registered_status='$RegisteredStatus'");
-            while ($rca = mysqli_fetch_array($uncl2)) { $count += $rca['land_area']; }
+            $uncl1 = mysqli_query($con, "SELECT land_area FROM farmer_unclaimed_possession WHERE farmer_id='$familyname'");
+            while ($rc = mysqli_fetch_array($uncl1)) { 
+                $land_val = is_numeric($rc['land_area']) ? (float)$rc['land_area'] : 0;
+                $unclaimed_k += $land_val; 
+            }
+            $uncl2 = mysqli_query($con, "SELECT land_area FROM farmers_engaged_in_investment WHERE family_id='$familyname' AND registered_status='አርሶ አደር'");
+            while ($rca = mysqli_fetch_array($uncl2)) { 
+                $inv_val = is_numeric($rca['land_area']) ? (float)$rca['land_area'] : 0;
+                $count += $inv_val; 
+            }
             $count = $unclaimed_k - $count;
         }
 
         if (!empty($familyname) && !empty($sector_engaged_in) && !empty($registered_capital)) {
-            if ($unclaimed_k < $land_area) {
-                $errormsg = "Sorry! Unclaimed land area=" . $unclaimed_k . ", but requested investment area=" . $land_area;
+            if ($unclaimed_k > 0 && $unclaimed_k < $land_area) {
+                $errormsg = "Sorry! Available unclaimed land area = " . number_format($unclaimed_k, 2) . " sq.m, but requested investment area = " . number_format($land_area, 2) . " sq.m";
+            } elseif ($unclaimed_k > 0 && ($count < $land_area || $count <= 0)) {
+                $errormsg = "Sorry! Free land area available without investment = " . number_format($count, 2) . " sq.m";
             } else {
-                if ($count >= $land_area && $count > 0) {
-                    $ins = "INSERT INTO farmers_engaged_in_investment
-                        (family_id,registered_status,sector_engaged_in,year_started_work,land_area,with_map,registered_capital,investment_status,phone,subcity_id,woreda_id,users_id)
-                        VALUES ('$familyname','$RegisteredStatus','$sector_engaged_in','$year_started_work','$land_area','$with_map','$registered_capital','$investment_status','$phone','$subcity_id','$woreda_id','$uid')";
-                    if ($con->query($ins) === TRUE) {
-                        $successmsg = "Farmer investment record registered successfully!";
-                    } else {
-                        $errormsg = "Error: " . $con->error;
-                    }
+                $sec_esc = mysqli_real_escape_string($con, $sector_engaged_in);
+                $yr_esc  = mysqli_real_escape_string($con, $year_started_work);
+                $map_esc = mysqli_real_escape_string($con, $with_map);
+                $cap_esc = mysqli_real_escape_string($con, $registered_capital);
+                $inv_esc = mysqli_real_escape_string($con, $investment_status);
+                $ph_esc  = mysqli_real_escape_string($con, $phone);
+
+                $ins = "INSERT INTO farmers_engaged_in_investment
+                    (family_id,registered_status,sector_engaged_in,year_started_work,land_area,with_map,registered_capital,investment_status,phone,subcity_id,woreda_id,users_id)
+                    VALUES ('$familyname','$RegisteredStatus','$sec_esc','$yr_esc','$land_area','$map_esc','$cap_esc','$inv_esc','$ph_esc','$subcity_id','$woreda_id','$uid')";
+                if ($con->query($ins) === TRUE) {
+                    $successmsg = "Farmer investment record registered successfully!";
+                    $familyn2 = '';
                 } else {
-                    $errormsg = "Sorry! Free land area available without investment = " . $count;
+                    $errormsg = "Error: " . $con->error;
                 }
             }
         } else {
-            $errormsg = "Please fill in all required fields!";
+            $errormsg = "Please fill in all required fields (Farmer, Sector, and Registered Capital)!";
         }
     }
 
-    // Fetch lists for dropdowns
-    $stUser = mysqli_query($con, "SELECT * FROM users WHERE id='$uid'");
-    $nsUser = mysqli_fetch_array($stUser);
-    $woreda_u = $nsUser['woreda_id'] ?? '';
-    $farmerList = mysqli_query($con, "SELECT * FROM farmersdb WHERE woreda_id='$woreda_u' ORDER BY id DESC");
-    $familyList = mysqli_query($con, "SELECT * FROM farmerfamilydb WHERE woreda_id='$woreda_u' ORDER BY id DESC");
+    // Fetch farmers with Woreda-scoping
+    $woreda_u = (int)$woreda_id;
+    if ($woreda_u > 0) {
+        $farmerList = mysqli_query($con, "SELECT id, fullname, reg_code_no, p_phone_no FROM farmersdb WHERE woreda_id='$woreda_u' OR users_id='$uid' ORDER BY fullname ASC");
+    } else {
+        $farmerList = mysqli_query($con, "SELECT id, fullname, reg_code_no, p_phone_no FROM farmersdb WHERE users_id='$uid' ORDER BY fullname ASC");
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -88,11 +100,11 @@ if (strlen($_SESSION['wadmin']) == 0) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AAFUAMIS | Farmers Engaged in Investment</title>
+  <title>Farmers Engaged in Investment | FUADIMS</title>
   <meta name="description" content="Register farmers investing on their own agricultural property.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../assets/plugins/fontawesome-free/css/all.min.css">
   <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
   <link rel="stylesheet" href="../assets/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
@@ -115,7 +127,7 @@ if (strlen($_SESSION['wadmin']) == 0) {
       --shadow-modal: 0 25px 50px -12px rgba(15,23,42,0.25);
     }
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background-color: #0f172a;
       color: var(--text-main);
     }
@@ -202,7 +214,31 @@ if (strlen($_SESSION['wadmin']) == 0) {
     .modal-body-scroll::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
     .modal-body-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
     .modal-body-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-    .select2-container { z-index: 1060 !important; }
+    
+    /* Select2 full-width styling */
+    .select2-container {
+      width: 100% !important;
+      z-index: 1060 !important;
+    }
+    .select2-container .select2-selection--single {
+      height: 44px !important;
+      display: flex !important;
+      align-items: center !important;
+      border-radius: var(--radius-md) !important;
+      border: 1.5px solid var(--border-color) !important;
+      font-size: 14px !important;
+    }
+    .select2-container--bootstrap4 .select2-selection--single .select2-selection__rendered {
+      line-height: 40px !important;
+      padding-left: 12px !important;
+      color: var(--text-main) !important;
+      font-weight: 500;
+    }
+    .select2-container--bootstrap4 .select2-selection--single .select2-selection__arrow {
+      height: 42px !important;
+      right: 10px !important;
+    }
+
     .step-pane { display: none; animation: paneIn 0.25s ease forwards; }
     .step-pane.active { display: block; }
     @keyframes paneIn {
@@ -222,15 +258,14 @@ if (strlen($_SESSION['wadmin']) == 0) {
       font-size: 14px;
     }
     .form-label { font-weight: 600; font-size: 13px; color: var(--text-muted); margin-bottom: 6px; }
-    .form-control, .select2-container .select2-selection--single {
+    .form-control {
       border-radius: var(--radius-md) !important;
       border: 1.5px solid var(--border-color) !important;
       font-size: 14px !important; height: 44px !important;
       transition: all 0.2s ease;
     }
     .form-control:focus { border-color: var(--primary) !important; box-shadow: 0 0 0 3px rgba(0,135,133,0.12) !important; }
-    .select2-container--bootstrap4 .select2-selection--single { height: 44px !important; display: flex !important; align-items: center !important; }
-    .field-hint { font-size: 11.5px; color: var(--text-muted); margin-top: 4px; }
+    .field-hint { font-size: 11.5px; color: var(--text-muted); margin-top: 5px; }
     .reg-alert {
       border-radius: var(--radius-md); padding: 14px 18px;
       margin-bottom: 20px; display: flex; align-items: flex-start; gap: 12px;
@@ -291,7 +326,8 @@ if (strlen($_SESSION['wadmin']) == 0) {
           <div class="col-sm-6">
             <ol class="breadcrumb float-sm-right">
               <li class="breadcrumb-item"><a href="index.php">Home</a></li>
-              <li class="breadcrumb-item active">Investment Registration</li>
+              <li class="breadcrumb-item"><a href="viewfarmers_engaged_in_investment.php">Investments</a></li>
+              <li class="breadcrumb-item active">Registration</li>
             </ol>
           </div>
         </div>
@@ -311,7 +347,7 @@ if (strlen($_SESSION['wadmin']) == 0) {
                 <div class="sub">Register farmers investing on their own agricultural property</div>
               </div>
             </div>
-            <a href="index.php" class="modal-close-btn" title="Back to Dashboard">
+            <a href="viewfarmers_engaged_in_investment.php" class="modal-close-btn" title="Back to Registry">
               <i class="fas fa-times"></i>
             </a>
           </div>
@@ -332,7 +368,7 @@ if (strlen($_SESSION['wadmin']) == 0) {
           </div>
 
           <!-- Alerts -->
-          <div style="padding: 0 32px; flex-shrink: 0;">
+          <div style="padding: 0 32px; flex-shrink: 0;" id="clientAlertBox">
             <?php if ($successmsg): ?>
             <div class="reg-alert success" style="margin-top:16px;">
               <i class="fas fa-check-circle"></i>
@@ -358,60 +394,51 @@ if (strlen($_SESSION['wadmin']) == 0) {
                 </div>
                 <div class="info-banner">
                   <i class="fas fa-info-circle"></i>
-                  Select the registrant type, then choose the individual from the list, and finally select the investment sector. Fields marked <span style="color:var(--danger);font-weight:700;">*</span> are required.
+                  Select the registered farmer and choose the investment sector to proceed. Fields marked <span style="color:var(--danger);font-weight:700;">*</span> are required.
                 </div>
 
+                <!-- Registrant Type: ONLY Farmers -->
                 <div class="form-row-1">
                   <label class="form-label">የተመዝገቢዎች ሁኔታ (Registrant Type) <span style="color:var(--danger)">*</span></label>
-                  <select name="RegisteredStatus" id="registeredStatus" class="form-control select2bs4" onchange="toggleFarmerType()">
-                    <option value="">-- Choose Type --</option>
-                    <option value="አርሶ አደር">አርሶ አደር</option>
-                    <!-- <option value="የአርሶ አደር ቤተሰብ">የአርሶ አደር ቤተሰብ</option> -->
+                  <select name="RegisteredStatus" id="registeredStatus" class="form-control" style="font-weight:600;font-size:14px;background:#f8fafc;" readonly>
+                    <option value="አርሶ አደር" selected>አርሶ አደር (Farmer)</option>
                   </select>
+                  <div class="field-hint">Registrant type is restricted strictly to registered farmers</div>
                 </div>
 
+                <!-- Select Farmer Container -->
                 <div class="person-box">
-                  <div class="person-box-title">Select Individual</div>
-                  <!-- Default -->
-                  <div id="deflDiv">
-                    <label class="form-label">ስም ዝርዝር</label>
-                    <select class="form-control" disabled>
-                      <option>-- Select registrant type first --</option>
+                  <div class="person-box-title">Select Registered Farmer (አርሶ አደር)</div>
+                  <div class="form-group mb-0">
+                    <label class="form-label">አርሶ አደር ይምረጡ (Choose Farmer) <span style="color:var(--danger)">*</span></label>
+                    <select name="familyn2" id="farmerSelect" class="form-control select2bs4" style="width:100%;" required>
+                      <option value="">-- Choose Farmer / አርሶ አደር ይምረጡ --</option>
+                      <?php 
+                      if ($farmerList) {
+                        while ($rows = mysqli_fetch_assoc($farmerList)) {
+                          $sel = ($familyn2 == $rows['id']) ? 'selected' : '';
+                          $phone_val = htmlspecialchars($rows['p_phone_no'] ?? '', ENT_QUOTES);
+                          $code_val = htmlspecialchars($rows['reg_code_no'] ?? 'N/A', ENT_QUOTES);
+                          $name_val = htmlspecialchars($rows['fullname'] ?? '', ENT_QUOTES);
+                          echo '<option value="' . htmlentities($rows['id']) . '" data-phone="' . $phone_val . '" ' . $sel . '>' . $name_val . ' (' . $code_val . ')</option>';
+                        }
+                      }
+                      ?>
                     </select>
-                    <div class="field-hint">Choose a registrant type above to see the list</div>
-                  </div>
-                  <!-- Farmer -->
-                  <div id="farmerDiv" style="display:none;">
-                    <label class="form-label">አርሶ አደር ስም <span style="color:var(--danger)">*</span></label>
-                    <select name="familyn2" id="farmerSelect" class="form-control select2bs4">
-                      <option value="">-- Choose Farmer --</option>
-                      <?php while ($rows = mysqli_fetch_array($farmerList)): ?>
-                      <option value="<?= htmlentities($rows['id']) ?>"><?= htmlentities($rows['fullname']) ?></option>
-                      <?php endwhile; ?>
-                    </select>
-                  </div>
-                  <!-- Family -->
-                  <div id="familyDiv" style="display:none;">
-                    <label class="form-label">የአርሶ አደር ቤተሰብ ስም <span style="color:var(--danger)">*</span></label>
-                    <select name="familyn1" class="form-control select2bs4">
-                      <option value="">-- Choose Family Member --</option>
-                      <?php while ($rws = mysqli_fetch_array($familyList)): ?>
-                      <option value="<?= htmlentities($rws['id']) ?>"><?= htmlentities($rws['fullname']) ?></option>
-                      <?php endwhile; ?>
-                    </select>
+                    <div class="field-hint">Search by farmer name or registration code (e.g. FKW...)</div>
                   </div>
                 </div>
 
                 <div class="form-row-1">
                   <label class="form-label">የተሰማሩበት ዘርፍ (Investment Sector) <span style="color:var(--danger)">*</span></label>
-                  <select name="sector_engaged_in" class="form-control select2bs4">
+                  <select name="sector_engaged_in" id="sectorEngagedIn" class="form-control select2bs4" style="width:100%;" required>
                     <option value="">-- Choose Sector --</option>
-                    <option value="ከተማ ግብርና">ከተማ ግብርና</option>
-                    <option value="ንግድ">ንግድ</option>
-                    <option value="ማንፋክቸሪንግ">ማንፋክቸሪንግ</option>
-                    <option value="ኮንስትራክሽን">ኮንስትራክሽን</option>
-                    <option value="በአገልግሎት">በአገልግሎት</option>
-                    <option value="ማእድን ማውጣት">ማእድን ማውጣት</option>
+                    <option value="ከተማ ግብርና" <?= ($sector_engaged_in === 'ከተማ ግብርና') ? 'selected' : '' ?>>ከተማ ግብርና (Urban Agriculture)</option>
+                    <option value="ንግድ" <?= ($sector_engaged_in === 'ንግድ') ? 'selected' : '' ?>>ንግድ (Trade / Commerce)</option>
+                    <option value="ማንፋክቸሪንግ" <?= ($sector_engaged_in === 'ማንፋክቸሪንግ') ? 'selected' : '' ?>>ማንፋክቸሪንግ (Manufacturing)</option>
+                    <option value="ኮንስትራክሽን" <?= ($sector_engaged_in === 'ኮንስትራክሽን') ? 'selected' : '' ?>>ኮንስትራክሽን (Construction)</option>
+                    <option value="በአገልግሎት" <?= ($sector_engaged_in === 'በአገልግሎት') ? 'selected' : '' ?>>በአገልግሎት (Services)</option>
+                    <option value="ማእድን ማውጣት" <?= ($sector_engaged_in === 'ማእድን ማውጣት') ? 'selected' : '' ?>>ማእድን ማውጣት (Mining)</option>
                   </select>
                 </div>
               </div>
@@ -423,36 +450,36 @@ if (strlen($_SESSION['wadmin']) == 0) {
                 </div>
                 <div class="info-banner">
                   <i class="fas fa-info-circle"></i>
-                  Enter land area details and registered capital. The land area must not exceed the farmer's available unclaimed land.
+                  Enter land area details and registered capital. The investment land area must not exceed the farmer's available unclaimed possession.
                 </div>
                 <div class="form-row-2">
                   <div>
                     <label class="form-label">ወደ ስራ የገቡበት ዓ.ም (Year Started)</label>
-                    <input type="text" name="year_started_work" class="form-control" placeholder="e.g. 2015"
-                           value="<?= htmlentities($_POST['year_started_work'] ?? '') ?>">
+                    <input type="text" name="year_started_work" id="yearStartedWork" class="form-control" placeholder="e.g. 2016"
+                           value="<?= htmlentities($year_started_work) ?>">
                     <div class="field-hint">Ethiopian calendar year</div>
                   </div>
                   <div>
-                    <label class="form-label">የመሬት ስፋት (Land Area) <span style="color:var(--danger)">*</span></label>
-                    <input type="text" name="land_area" class="form-control" placeholder="Area in square meters"
-                           value="<?= htmlentities($_POST['land_area'] ?? '') ?>">
-                    <div class="field-hint">Must be within available unclaimed land</div>
+                    <label class="form-label">የመሬት ስፋት (Land Area in sq.m) <span style="color:var(--danger)">*</span></label>
+                    <input type="number" step="0.01" name="land_area" id="landAreaInput" class="form-control" placeholder="e.g. 500.00"
+                           value="<?= htmlentities($land_area ? $land_area : '') ?>">
+                    <div class="field-hint">Must be within available unclaimed land area</div>
                   </div>
                 </div>
                 <div class="form-row-2">
                   <div>
-                    <label class="form-label">የመሬት ካርታ (Land Map)</label>
-                    <select name="with_map" class="form-control select2bs4">
+                    <label class="form-label">የመሬት ካርታ (Land Map Certificate)</label>
+                    <select name="with_map" id="withMap" class="form-control select2bs4" style="width:100%;">
                       <option value="">-- Choose --</option>
-                      <option value="ካርታ ያለው">ካርታ ያለው</option>
-                      <option value="ካርታ የሌለው">ካርታ የሌለው</option>
+                      <option value="ካርታ ያለው" <?= ($with_map === 'ካርታ ያለው') ? 'selected' : '' ?>>ካርታ ያለው (Has Map Certificate)</option>
+                      <option value="ካርታ የሌለው" <?= ($with_map === 'ካርታ የሌለው') ? 'selected' : '' ?>>ካርታ የሌለው (No Map Certificate)</option>
                     </select>
-                    <div class="field-hint">Whether a land map/certificate exists</div>
+                    <div class="field-hint">Whether a formal land map/certificate exists</div>
                   </div>
                   <div>
-                    <label class="form-label">ያስመዘገቡት ካፒታል (Registered Capital) <span style="color:var(--danger)">*</span></label>
-                    <input type="text" name="registered_capital" class="form-control" placeholder="Registered capital (ETB)"
-                           value="<?= htmlentities($_POST['registered_capital'] ?? '') ?>">
+                    <label class="form-label">ያስመዘገቡት ካፒታል (Registered Capital ETB) <span style="color:var(--danger)">*</span></label>
+                    <input type="text" name="registered_capital" id="regCapitalInput" class="form-control" placeholder="e.g. 500,000"
+                           value="<?= htmlentities($registered_capital) ?>">
                     <div class="field-hint">Amount registered as investment capital in ETB</div>
                   </div>
                 </div>
@@ -465,13 +492,13 @@ if (strlen($_SESSION['wadmin']) == 0) {
                 </div>
                 <div class="info-banner">
                   <i class="fas fa-info-circle"></i>
-                  Provide the current investment status and contact phone number before submitting the registration.
+                  Provide the current investment operational status and contact phone number before submitting.
                 </div>
                 <div class="form-row-2">
                   <div>
                     <label class="form-label">አሁን ያሉበት ደረጃ (Investment Status)</label>
-                    <input type="text" name="investment_status" class="form-control" placeholder="e.g. Under construction, Operational..."
-                           value="<?= htmlentities($_POST['investment_status'] ?? '') ?>">
+                    <input type="text" name="investment_status" class="form-control" placeholder="e.g. Under construction, Fully operational..."
+                           value="<?= htmlentities($investment_status) ?>">
                     <div class="field-hint">Current operational stage of the investment</div>
                   </div>
                   <div>
@@ -480,10 +507,9 @@ if (strlen($_SESSION['wadmin']) == 0) {
                       <div class="input-group-prepend">
                         <span class="input-group-text"><i class="fas fa-phone"></i></span>
                       </div>
-                      <input type="text" name="phone" class="form-control"
-                             data-inputmask='"mask": "999-999-9999"' data-mask
+                      <input type="text" name="phone" id="inputPhone" class="form-control"
                              placeholder="09X-XXX-XXXX"
-                             value="<?= htmlentities($_POST['phone'] ?? '') ?>">
+                             value="<?= htmlentities($phone) ?>">
                     </div>
                     <div class="field-hint">Primary contact phone number</div>
                   </div>
@@ -497,10 +523,10 @@ if (strlen($_SESSION['wadmin']) == 0) {
               <button type="button" class="btn-step btn-step-prev" id="btnPrev" onclick="stepNav(-1)" style="display:none;">
                 <i class="fas fa-arrow-left"></i> Previous
               </button>
-              <div class="step-progress-text" id="stepProgressText">Step 1 of 3</div>
+              <div class="step-progress-text" id="stepProgressText">Step 1 of 3: Farmer &amp; Sector</div>
               <div style="display:flex;gap:10px;align-items:center;">
                 <button type="button" class="btn-step btn-step-next" id="btnNext" onclick="stepNav(1)">
-                  Next <i class="fas fa-arrow-right"></i>
+                  Next: Land &amp; Capital <i class="fas fa-arrow-right"></i>
                 </button>
                 <button type="submit" name="nextPage" class="btn-step btn-step-submit" id="btnSubmit" style="display:none;">
                   <i class="fas fa-seedling"></i> Submit Registration
@@ -523,26 +549,56 @@ if (strlen($_SESSION['wadmin']) == 0) {
 <script src="../assets/plugins/select2/js/select2.full.min.js"></script>
 <script src="../assets/plugins/inputmask/jquery.inputmask.min.js"></script>
 <script src="../dist/js/adminlte.min.js"></script>
-<script src="../dist/js/demo.js"></script>
 <script>
-  $(function () {
-    $('.select2bs4').select2({ theme: 'bootstrap4' });
-    $('[data-mask]').inputmask();
-  });
-
   var currentStep = 1;
   var totalSteps  = 3;
 
-  function toggleFarmerType() {
-    var val = document.getElementById('registeredStatus').value;
-    document.getElementById('deflDiv').style.display    = (val === '')                  ? '' : 'none';
-    document.getElementById('farmerDiv').style.display  = (val === 'አርሶ አደር')           ? '' : 'none';
-    document.getElementById('familyDiv').style.display  = (val === 'የአርሶ አደር ቤተሰብ')   ? '' : 'none';
-    // Reinitialize select2 on newly shown elements
-    $('.select2bs4').select2({ theme: 'bootstrap4' });
+  function showClientAlert(msg) {
+    $('#clientAlertBox').html(
+      '<div class="reg-alert error" style="margin-top:16px;">' +
+      '<i class="fas fa-exclamation-triangle"></i>' +
+      '<div><strong>Attention:</strong> ' + msg + '</div>' +
+      '</div>'
+    );
+  }
+
+  function clearClientAlert() {
+    $('#clientAlertBox').empty();
   }
 
   function gotoStep(n) {
+    // Validation when navigating forward from Step 1
+    if (n > 1 && currentStep === 1) {
+      if (!$('#farmerSelect').val()) {
+        showClientAlert('Please choose a registered <strong>አርሶ አደር (Farmer)</strong> from the list.');
+        $('#farmerSelect').select2('open');
+        return;
+      }
+      if (!$('#sectorEngagedIn').val()) {
+        showClientAlert('Please choose an <strong>የተሰማሩበት ዘርፍ (Investment Sector)</strong> before proceeding.');
+        $('#sectorEngagedIn').select2('open');
+        return;
+      }
+      clearClientAlert();
+    }
+
+    // Validation when navigating forward from Step 2
+    if (n > 2 && currentStep === 2) {
+      var land = parseFloat($('#landAreaInput').val()) || 0;
+      var cap  = $('#regCapitalInput').val().trim();
+      if (land <= 0) {
+        showClientAlert('Please enter a valid <strong>የመሬት ስፋት (Land Area)</strong> in square meters.');
+        $('#landAreaInput').focus();
+        return;
+      }
+      if (!cap) {
+        showClientAlert('Please enter the <strong>ያስመዘገቡት ካፒታል (Registered Capital)</strong> in ETB.');
+        $('#regCapitalInput').focus();
+        return;
+      }
+      clearClientAlert();
+    }
+
     document.querySelector('.step-pane.active').classList.remove('active');
     document.getElementById('pane' + n).classList.add('active');
     for (var i = 1; i <= totalSteps; i++) {
@@ -571,10 +627,38 @@ if (strlen($_SESSION['wadmin']) == 0) {
     document.getElementById('btnPrev').style.display    = currentStep > 1            ? '' : 'none';
     document.getElementById('btnNext').style.display    = currentStep < totalSteps   ? '' : 'none';
     document.getElementById('btnSubmit').style.display  = currentStep === totalSteps ? '' : 'none';
-    document.getElementById('stepProgressText').textContent = 'Step ' + currentStep + ' of ' + totalSteps;
+    
+    var stepTitles = ['Farmer & Sector', 'Land & Capital', 'Status & Contact'];
+    var nextTitles = ['', 'Land & Capital', 'Status & Contact'];
+    document.getElementById('stepProgressText').textContent = 'Step ' + currentStep + ' of ' + totalSteps + ': ' + stepTitles[currentStep - 1];
+    if (currentStep < totalSteps) {
+      document.getElementById('btnNext').innerHTML = 'Next: ' + nextTitles[currentStep] + ' <i class="fas fa-arrow-right"></i>';
+    }
   }
 
-  updateNav();
+  $(function () {
+    // Initialize select2 elements
+    $('.select2bs4').select2({
+      theme: 'bootstrap4',
+      width: '100%'
+    });
+
+    // Auto-fill phone when farmer selected
+    $('#farmerSelect').on('change select2:select', function () {
+      clearClientAlert();
+      var opt = $(this).find(':selected');
+      var phone = opt.data('phone');
+      if (phone && !$('#inputPhone').val()) {
+        $('#inputPhone').val(phone);
+      }
+    });
+
+    $('#sectorEngagedIn').on('change select2:select', function () {
+      clearClientAlert();
+    });
+
+    updateNav();
+  });
 </script>
 </body>
 </html>

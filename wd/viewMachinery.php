@@ -8,9 +8,10 @@ $uid = $_SESSION['id'] ?? '';
 $can_edit   = false;
 $can_delete = false;
 if (!empty($uid)) {
-    $u_res   = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_res   = mysqli_query($con, "SELECT userStatus, woreda_id FROM users WHERE id = '$uid' LIMIT 1");
     $u_row   = mysqli_fetch_assoc($u_res);
     $u_status = $u_row['userStatus'] ?? '';
+    $woredas  = (int)($u_row['woreda_id'] ?? 0);
     if ($u_status === 'admin') {
         $can_edit   = true;
         $can_delete = true;
@@ -29,23 +30,75 @@ if (empty($_SESSION['wadmin'])) { header('location:../index.php'); exit; }
 $per_page = in_array((int)($_GET['per_page']??25),[10,25,50,100])?(int)($_GET['per_page']??25):25;
 $page = max(1,(int)($_GET['page']??1));
 $search = trim($_GET['search']??'');
-$st = mysqli_query($con,"SELECT woreda_id FROM users WHERE id='$uid' LIMIT 1");
-$ns = mysqli_fetch_assoc($st); $woredas = $ns['woreda_id']??0;
-$where_parts = ["t.users_id='$uid'","t.woreda_id='$woredas'"];
-if(!empty($search)){$se=mysqli_real_escape_string($con,$search);$where_parts[]="(t.code LIKE '%$se%' OR t.machinery_name LIKE '%$se%' OR t.machinery_type LIKE '%$se%' OR t.registered_status LIKE '%$se%')";}
-$where_sql = 'WHERE '.implode(' AND ',$where_parts);
-if(isset($_GET['export'])&&$_GET['export']==='csv'){
-  $eq=mysqli_query($con,"SELECT t.*,fa.association_name FROM farmer_machinery t LEFT JOIN farmer_association fa ON fa.id=t.assoc_id $where_sql ORDER BY t.id DESC");
-  header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename=machinery_'.date('Y-m-d_His').'.csv');
-  $o=fopen('php://output','w');fprintf($o,chr(0xEF).chr(0xBB).chr(0xBF));fputcsv($o,['#','Code','Status','Association','Machinery Name','Machinery Type','Quantity']);
-  $n=0;while($r=mysqli_fetch_assoc($eq)){$n++;fputcsv($o,[$n,$r['code']??'',$r['registered_status']??'',$r['association_name']??'',$r['machinery_name']??'',$r['machinery_type']??'',$r['quantity']??'']);}fclose($o);exit;
-}
-$count_result=mysqli_query($con,"SELECT COUNT(*) FROM farmer_machinery t $where_sql");
-$total_rows=(int)mysqli_fetch_row($count_result)[0];$total_pages=max(1,ceil($total_rows/$per_page));$page=min($page,$total_pages);$offset=($page-1)*$per_page;
-$records=[];$q=mysqli_query($con,"SELECT t.*,fa.association_name FROM farmer_machinery t LEFT JOIN farmer_association fa ON fa.id=t.assoc_id $where_sql ORDER BY t.id DESC LIMIT $per_page OFFSET $offset");
-if($q)while($r=mysqli_fetch_assoc($q))$records[]=$r;
-$page_title='Machinery Records';$page_subtitle='DFR Management &bull; Machinery Registry';
 
+if ($woredas > 0) {
+    $where_parts = ["(t.woreda_id='$woredas' OR t.users_id='$uid')"];
+} else {
+    $where_parts = ["t.users_id='$uid'"];
+}
+
+if(!empty($search)){
+    $se = mysqli_real_escape_string($con,$search);
+    $where_parts[] = "(t.code LIKE '%$se%' OR fa.association_name LIKE '%$se%' OR t.machine_type LIKE '%$se%' OR fa.work_field LIKE '%$se%' OR fa.work_type LIKE '%$se%')";
+}
+$where_sql = 'WHERE '.implode(' AND ',$where_parts);
+
+$joins_sql = "
+    FROM machinery t
+    LEFT JOIN farmer_association fa ON fa.id = t.assoc_id
+    LEFT JOIN subcity s ON t.subcity_id = s.id
+    LEFT JOIN woreda w ON t.woreda_id = w.id
+";
+
+$select_sql = "
+    SELECT t.*, fa.association_name, fa.work_type, fa.work_field,
+           COALESCE(s.subcityname, fa.work_subcity, 'N/A') AS subcityname,
+           COALESCE(w.woredaname, fa.work_woreda, 'N/A') AS woredaname
+";
+
+if(isset($_GET['export']) && $_GET['export']==='csv'){
+  $eq = mysqli_query($con, "$select_sql $joins_sql $where_sql ORDER BY t.id DESC");
+  header('Content-Type: text/csv; charset=utf-8');
+  header('Content-Disposition: attachment; filename=machinery_'.date('Y-m-d_His').'.csv');
+  $o = fopen('php://output','w');
+  fprintf($o, chr(0xEF).chr(0xBB).chr(0xBF));
+  fputcsv($o, ['#', 'Code', 'Association Name', 'Work Type', 'Work Field', 'Subcity', 'Woreda', 'Direct Support', 'Revolving Credit', 'Machines Count', 'Machine Type', 'Repaid Loan', 'Extension Services', 'Market Linkages', 'Reason']);
+  $n = 0;
+  while($r = mysqli_fetch_assoc($eq)){
+    $n++;
+    fputcsv($o, [
+      $n,
+      $r['code'] ?? '',
+      $r['association_name'] ?? '',
+      $r['work_type'] ?? '',
+      $r['work_field'] ?? '',
+      $r['subcityname'] ?? '',
+      $r['woredaname'] ?? '',
+      $r['direct_support'] ?? '',
+      $r['revolve_credit'] ?? '',
+      $r['machine_purchase'] ?? '0',
+      $r['machine_type'] ?? '',
+      $r['repaid_loan'] ?? '0',
+      $r['r_extension_service'] ?? '0',
+      $r['market_linkages'] ?? '0',
+      $r['reason'] ?? ''
+    ]);
+  }
+  fclose($o);
+  exit;
+}
+
+$count_result = mysqli_query($con, "SELECT COUNT(*) $joins_sql $where_sql");
+$total_rows = (int)mysqli_fetch_row($count_result)[0];
+$total_pages = max(1, ceil($total_rows / $per_page));
+$page = min($page, $total_pages);
+$offset = ($page - 1) * $per_page;
+
+$records = [];
+$q = mysqli_query($con, "$select_sql $joins_sql $where_sql ORDER BY t.id DESC LIMIT $per_page OFFSET $offset");
+if ($q) while ($r = mysqli_fetch_assoc($q)) $records[] = $r;
+$page_title = 'Machinery Records';
+$page_subtitle = 'DFR Management &bull; Machinery Registry';
 
 /* DFR_DEL_GUARDED */
 session_write_close(); session_start();
@@ -68,7 +121,7 @@ if (isset($_POST["dfr_update"]) && $_POST["dfr_update"] === "machinery") {
         $_SESSION['dfr_flash'] = '<div class="flash-dfr err"><i class="fas fa-exclamation-triangle"></i> You do not have permission to edit records.</div>';
         header('Location: ' . basename($_SERVER['PHP_SELF'])); exit;
     }
-$eid = intval($_POST["dfr_id"]);
+    $eid = intval($_POST["dfr_id"]);
     $mt = mysqli_real_escape_string($con, $_POST["machine_type"] ?? "");
     $mp = mysqli_real_escape_string($con, $_POST["machine_purchase"] ?? "");
     $ds = mysqli_real_escape_string($con, $_POST["direct_support"] ?? "");
@@ -183,9 +236,14 @@ $eid = intval($_POST["dfr_id"]);
             </h4>
             <small class="text-muted"><?= $page_subtitle ?></small>
           </div>
-          <a href="?<?= http_build_query(array_merge($_GET,['export'=>'csv'])) ?>" class="btn-export">
-            <i class="fas fa-file-csv"></i> Export CSV
-          </a>
+          <div class="d-flex align-items-center gap-2">
+            <a href="amhviewMachinery.php" class="btn-outline-brand mr-2">
+              <i class="fas fa-language"></i> አማርኛ (Amharic)
+            </a>
+            <a href="?<?= http_build_query(array_merge($_GET,['export'=>'csv'])) ?>" class="btn-export">
+              <i class="fas fa-file-csv"></i> Export CSV
+            </a>
+          </div>
         </div>
       </div>
     </div>
@@ -203,7 +261,7 @@ $eid = intval($_POST["dfr_id"]);
             <div class="toolbar">
               <div class="search-wrap">
                 <i class="fas fa-search"></i>
-                <input type="text" name="search" id="searchInput" placeholder="Search..." value="<?= htmlspecialchars($search) ?>">
+                <input type="text" name="search" id="searchInput" placeholder="Search code, association, machine..." value="<?= htmlspecialchars($search) ?>">
               </div>
               <select name="per_page" onchange="document.getElementById('filterForm').submit()">
                 <?php foreach([10,25,50,100] as $pp): ?>
@@ -219,38 +277,65 @@ $eid = intval($_POST["dfr_id"]);
           </form>
           <div class="table-wrap">
             <table class="modern">
-              <thead><tr><th>#</th><th>Code</th><th>Status</th><th>Association</th><th>Machinery Name</th><th>Type</th><th>Quantity</th><th style="text-align:center;">Action</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Code</th>
+                  <th>Association</th>
+                  <th>Work Type</th>
+                  <th>Work Field</th>
+                  <th>Subcity</th>
+                  <th>Woreda</th>
+                  <th>Direct Support</th>
+                  <th>Revolving Credit</th>
+                  <th>Machines</th>
+                  <th>Machine Type</th>
+                  <th>Repaid Loan</th>
+                  <th>Extension Services</th>
+                  <th>Market Linkages</th>
+                  <th style="text-align:center;">Action</th>
+                </tr>
+              </thead>
               <tbody>
                 <?php if(empty($records)): ?>
-                  <tr><td colspan="8"><div class="no-results"><i class="fas fa-cogs d-block"></i><p>No records found<?= !empty($search)?' for &ldquo;'.htmlspecialchars($search).'&rdquo;':'' ?></p></div></td></tr>
+                  <tr><td colspan="15"><div class="no-results"><i class="fas fa-cogs d-block"></i><p>No records found<?= !empty($search)?' for &ldquo;'.htmlspecialchars($search).'&rdquo;':'' ?></p></div></td></tr>
                 <?php else: ?>
                   <?php $rn=$offset; foreach($records as $row): $rn++; ?>
                     <tr>
                       <td class="text-muted" style="font-size:12px;"><?= $rn ?></td>
                       <td><code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:11.5px;"><?= htmlspecialchars($row['code']??'-') ?></code></td>
-                      <td><span class="badge-pill badge-status"><?= htmlspecialchars($row['registered_status']??'-') ?></span></td>
-                      <td style="font-weight:600;"><?= htmlspecialchars($row['association_name']??'N/A') ?></td>
-                      <td><?= htmlspecialchars($row['machinery_name']??'-') ?></td>
-                      <td><span class="badge-pill badge-info"><?= htmlspecialchars($row['machinery_type']??'-') ?></span></td>
-                      <td style="font-weight:600;"><?= htmlspecialchars($row['quantity']??'-') ?></td>
+                      <td style="font-weight:700; color:#0f172a;"><?= htmlspecialchars($row['association_name']??'N/A') ?></td>
+                      <td><?= htmlspecialchars($row['work_type']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['work_field']??'-') ?></td>
+                      <td><span class="badge-pill badge-subcity"><?= htmlspecialchars($row['subcityname']??'N/A') ?></span></td>
+                      <td><span class="badge-pill badge-woreda"><?= htmlspecialchars($row['woredaname']??'N/A') ?></span></td>
+                      <td><?= htmlspecialchars($row['direct_support']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['revolve_credit']??'-') ?></td>
+                      <td><span class="badge-pill badge-info"><?= htmlspecialchars($row['machine_purchase']??'0') ?></span></td>
+                      <td style="font-weight:600; color:#0369a1;"><?= htmlspecialchars($row['machine_type']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['repaid_loan']??'0') ?></td>
+                      <td><?= htmlspecialchars($row['r_extension_service']??'-') ?></td>
+                      <td><?= htmlspecialchars($row['market_linkages']??'-') ?></td>
                       <td style="text-align:center;white-space:nowrap;">
+                        <a href="regMachineryFile.php?cid=<?= urlencode($row['id']) ?>" class="btn-tbl-action info" title="View / Upload File"><i class="fas fa-file-alt"></i></a>
                         <?php if ($can_edit): ?>
-<button type="button" class="btn-tbl-action edit" title="Quick Edit" onclick="dfrOpen(this)"
-                          data-id="<?= $row['id'] ?>"
-                          data-machine_type="<?= htmlspecialchars($row['machine_type']??'',ENT_QUOTES) ?>"
-                          data-machine_purchase="<?= htmlspecialchars($row['machine_purchase']??'',ENT_QUOTES) ?>"
-                          data-direct_support="<?= htmlspecialchars($row['direct_support']??'',ENT_QUOTES) ?>"
-                          data-revolve_credit="<?= htmlspecialchars($row['revolve_credit']??'',ENT_QUOTES) ?>"
-                          data-repaid_loan="<?= htmlspecialchars($row['repaid_loan']??'',ENT_QUOTES) ?>"
-                          data-r_extension_service="<?= htmlspecialchars($row['r_extension_service']??'',ENT_QUOTES) ?>"
-                          data-market_linkages="<?= htmlspecialchars($row['market_linkages']??'',ENT_QUOTES) ?>">
-                          <i class="fas fa-edit"></i></button>
-<?php endif; ?>
+                          <button type="button" class="btn-tbl-action edit" title="Quick Edit" onclick="dfrOpen(this)"
+                            data-id="<?= $row['id'] ?>"
+                            data-machine_type="<?= htmlspecialchars($row['machine_type']??'',ENT_QUOTES) ?>"
+                            data-machine_purchase="<?= htmlspecialchars($row['machine_purchase']??'',ENT_QUOTES) ?>"
+                            data-direct_support="<?= htmlspecialchars($row['direct_support']??'',ENT_QUOTES) ?>"
+                            data-revolve_credit="<?= htmlspecialchars($row['revolve_credit']??'',ENT_QUOTES) ?>"
+                            data-repaid_loan="<?= htmlspecialchars($row['repaid_loan']??'',ENT_QUOTES) ?>"
+                            data-r_extension_service="<?= htmlspecialchars($row['r_extension_service']??'',ENT_QUOTES) ?>"
+                            data-market_linkages="<?= htmlspecialchars($row['market_linkages']??'',ENT_QUOTES) ?>">
+                            <i class="fas fa-edit"></i>
+                          </button>
+                        <?php endif; ?>
                         <?php if ($can_delete): ?>
                           <a href="viewMachinery.php?dfr_del=<?= $row['id'] ?>" class="btn-tbl-action del" title="Delete" onclick="return confirm('Delete this record?')"><i class="fas fa-trash-alt"></i></a>
-                          <?php endif; ?>
-<?php if (!$can_edit && !$can_delete): ?><span class="text-muted" style="font-size:11px;">View only</span><?php endif; ?>
-</td>
+                        <?php endif; ?>
+                        <?php if (!$can_edit && !$can_delete): ?><span class="text-muted" style="font-size:11px;">View only</span><?php endif; ?>
+                      </td>
                     </tr>
                   <?php endforeach; ?>
                 <?php endif; ?>

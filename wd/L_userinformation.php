@@ -3,684 +3,468 @@ session_start();
 error_reporting(0);
 include('../database/includes/config.php');
 
-$errormsg="";
+$errormsg = "";
 $successmsg = "";
-$fillmessage="";
-$uid=$_SESSION['id'];
-$printID="";
+$fillmessage = "";
+$uid = $_SESSION['id'];
+$printID = "";
+$uniqueUserID = "";
 
-if(strlen($_SESSION['wadmin'])==0)
-  { 
+if (strlen($_SESSION['wadmin']) == 0) {
     header('location:../index.php');
-  }
-else {
-          function validateFullName($fullName) {
-            // Trim whitespace from the input
-            $fullName = trim($fullName);
+    exit;
+} else {
+    function validateFullName($fullName) {
+        $fullName = trim($fullName);
+        $fullNameRegex = "/^[a-zA-Z]+([ '-][a-zA-Z]+)* [a-zA-Z]+([ '-][a-zA-Z]+)*$/";
+        return preg_match($fullNameRegex, $fullName);
+    }
 
-            // Define a regular expression for a valid full name
-            $fullNameRegex = "/^[a-zA-Z]+([ '-][a-zA-Z]+)* [a-zA-Z]+([ '-][a-zA-Z]+)*$/";
+    function validateBirthDate($birthDate) {
+        $currentYear = date("Y");
+        $birthYear = date("Y", strtotime($birthDate));
+        return $birthYear <= $currentYear;
+    }
 
-            // Check if the full name matches the regex pattern
-            return preg_match($fullNameRegex, $fullName);
-        }
-
-        function validateBirthDate($birthDate) {
-          $currentYear = date("Y");
-          $birthYear = date("Y", strtotime($birthDate));
-          return $birthYear <= $currentYear;
-      }
-      function validateYear($year) {
-        $currentYear = date("Y"); // Get the current year
-    
-        // Check if the year is a four-digit number and within the specified range
+    function validateYear($year) {
+        $currentYear = date("Y");
         if (preg_match('/^\d{4}$/', $year) && $year >= 1980 && $year <= $currentYear) {
-            return true; // Valid year
+            return true;
         } else {
-            return false; // Invalid year
+            return false;
         }
     }
 
-      if(isset($_POST['submitf']))
-      {
+    if (isset($_POST['submitf'])) {
+        $required_fields = ['firstname', 'gender', 'birthDate', 'work_type', 'block', 'phone', 'reg_year'];
+        foreach ($required_fields as $field) {
+            if (empty($_POST[$field])) {
+                $errormsg = "All required fields must be filled!";
+                break;
+            }
+        }
 
-        // Validation
-          $required_fields = ['firstname', 'gender', 'birthDate', 'work_type','block', 'phone', 'reg_year'];
-          foreach ($required_fields as $field) {
-              if (empty($_POST[$field])) {
-                  $errormsg = "Some of fields are required!";
-                  break;
-              }
-          }
-          if (empty($errormsg)) 
-          {
-                $companyName = "L";
+        if (empty($errormsg)) {
+            $companyName = "L";
+            $fullname = trim($_POST['firstname']);
+            $gender = $_POST['gender'];
+            $birthDate = $_POST['birthDate'];
+            $block = trim($_POST['block']);
+            $work_type = $_POST['work_type'];
+            $phone = trim($_POST['phone']);
+            $reg_year = trim($_POST['reg_year'] ?? '');
 
-                $fullname =$_POST['firstname'];
-                $gender =$_POST['gender'];
-                $birthDate =$_POST['birthDate'];
-                $block =$_POST['block'];
-                $work_type =$_POST['work_type'];
-                $phone =$_POST['phone'];
-                $reg_year = trim($_POST['reg_year'] ?? '');
+            $st = mysqli_query($con, "SELECT * FROM users WHERE id='$uid'");
+            $ns = mysqli_fetch_array($st);
 
-                //=========================
-                //=== phone validation ====
-                //=========================
+            $woreda_id = $ns['woreda_id'];
+            $subcity_id = $ns['workplace'];
+            $approval = 0;
 
-                function validateEthiopianPhoneNumber($phoneNumber)
-                  {
-                      $phoneNumber = trim($phoneNumber);
-                      if (strpos($phoneNumber, '0') === 0) {
-                          if (strlen($phoneNumber) === 10 && ctype_digit($phoneNumber)) {
-                              return true; 
-                          }
-                      } elseif (strpos($phoneNumber, '+251') === 0) {
-                          if (strlen($phoneNumber) === 13 && ctype_digit(substr($phoneNumber, 5))) {
-                          }
-                      }
-                  
-                      return false;
-                  }
+            $sql = mysqli_query($con, "SELECT * FROM l_userinformation WHERE phone = '$phone'");
+            $count = mysqli_num_rows($sql);
+            if ($count > 0) {
+                $errormsg = "Already Registered with this phone number: " . $phone;
+            } else {
+                function generateUniqueUserID($companyName, $subcity, $woredaID, $userID) {
+                    return $companyName . "" . $subcity . "U0I" . $woredaID . "" . $userID;
+                }
+                function generateUniqueUserID1($filenames, $fileID) {
+                    return $fileID . "" . $filenames;
+                }
 
-                  // if (validateEthiopianPhoneNumber($phone)) {
-                  //   $errormsg= "Invalid phone number. It must be start with 0 or +251.";
-                  // }
+                $insert_sql = "INSERT INTO l_userinformation (fullname,birth_date,gender,blocks, phone ,work_type, reg_year, subcity_id ,woreda_id ,users_id,approval) 
+                              VALUES ('$fullname','$birthDate','$gender','$block','$phone','$work_type','$reg_year','$subcity_id','$woreda_id','$uid','$approval')";
 
-            
-                       
-                     
-                      
-               
-               
-                
-                $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                $ns=mysqli_fetch_array($st);
+                if ($con->query($insert_sql) === TRUE) {
+                    $last_inserted_id = $con->insert_id;
+                    $printID = $last_inserted_id;
 
-                $woreda_id = $ns['woreda_id'];
-                $subcity_id = $ns['workplace'];
-                $approval= 0;
+                    $wid = mysqli_query($con, "SELECT * FROM l_userinformation WHERE id = '$last_inserted_id'");
+                    $w = mysqli_fetch_array($wid);
+                    $woredaID = $w['woreda_id'];
+                    $subcityID = $w['subcity_id'];
 
+                    $Sname = mysqli_query($con, "SELECT SUBSTRING(subcityname, 1, 1) AS charName FROM subcity WHERE id = '$subcityID'");
+                    $ss = mysqli_fetch_array($Sname);
+                    $subc = $ss['charName'];
 
-              
-                          if (empty($errormsg)) 
-                             {
-                                    $sql = mysqli_query($con, "SELECT * FROM l_userinformation WHERE phone = '$phone'");
-                                    $count = mysqli_num_rows($sql);
-                                    if($count > 0){
+                    $wname = mysqli_query($con, "SELECT * FROM woreda WHERE id = '$woredaID'");
+                    $ws = mysqli_fetch_array($wname);
+                    $woredaName = $ws['woredaname'];
 
-                                      $errormsg = "Already Registred! with this phone No: ". $phone;
-                                      }
-                                    else{
-                                              // Function to generate a unique Farmer ID 
-                                            function generateUniqueUserID($companyName, $subcity, $woredaID, $userID) {
-                                              return $companyName. "".$subcity."U0I" . $woredaID . "" . $userID;
-                                            }
-                                            function generateUniqueUserID1($filenames, $fileID) {
-                                              return $fileID."".$filenames;
-                                            }
+                    $uniqueUserID = generateUniqueUserID($companyName, $subc, $woredaName, $last_inserted_id);
 
+                    $update_sql = "UPDATE l_userinformation SET reg_code_no = '$uniqueUserID' WHERE id = $last_inserted_id";
 
-                                              $sql="INSERT INTO l_userinformation (fullname,birth_date,gender,blocks, phone ,work_type, reg_year, subcity_id ,woreda_id ,users_id,approval) 
-                                                values('$fullname','$birthDate','$gender','$block','$phone','$work_type','$reg_year','$subcity_id','$woreda_id','$uid','$approval')";
-                                              
-                                              if ($con->query($sql) === TRUE) {
-                                                    //take user id
-                                                    $last_inserted_id = $con->insert_id; 
-                                                    $printID = $last_inserted_id;
-                                                    //woreda name
-                                                    $wid = mysqli_query($con,"SELECT * FROM l_userinformation WHERE id = '$last_inserted_id'");
-                                                    $w=mysqli_fetch_array($wid);
-                                                    $woredaID = $w['woreda_id'];
-                                                    $subcityID = $w['subcity_id'];
-
-                                                    $Sname = mysqli_query($con,"SELECT SUBSTRING(subcityname, 1, 1) AS charName FROM subcity WHERE id = '$subcityID'");
-                                                    $ss=mysqli_fetch_array($Sname);
-                                                    $subc= $ss['charName'];
-
-                                                    $wname = mysqli_query($con,"SELECT * FROM woreda WHERE id = '$woredaID'");
-                                                    $ws=mysqli_fetch_array($wname);
-                                                    $woredaName= $ws['woredaname'];
-
-                                                    // call a function generate unique id
-                                                    $uniqueUserID = generateUniqueUserID($companyName ,$subc ,$woredaName, $last_inserted_id); 
-                                                    $upload_file = generateUniqueUserID1($name,$last_inserted_id); 
-                                                      
-                                                    $update_sql = "UPDATE l_userinformation SET reg_code_no = '$uniqueUserID' WHERE id = $last_inserted_id";
-                                                    
-                                                    if ($con->query($update_sql) === TRUE || move_uploaded_file($tmp_name, $upload_file)) {
-                                                        $successmsg="Data Registered successfully. Unique Code: " . $uniqueUserID;
-                                                    } else {
-                                                        $errormsg= "Error updating! Users data with Unique code: " . $con->error;
-                                                    }
-                                                } else {
-                                                    $errormsg= "Error inserting new user information Data: " . $con->error;
-                                                }
-                                      }
-
-                            } 
-                            else
-                            {
-                                
-                                if (!validateFullName($fullname)){
-                                  $errormsg= "Invalid full name. Please enter a valid first and last name.";
-                                }
-                                // if (!validateYear($regYear)) {
-                                //   $errormsg= "Please enter a valid year (between 1900 and current Year).";
-                                // }
-                                if (!validateBirthDate($birthDate)){
-                                  $errormsg= "Invalid birth date. Please enter a date not exceeding this year.";
-                                }
-                              }
-
-          
-          }
-          else{
-            $errormsg="All fields are required!";
-          }         
-      
-      }  // end to submit if
-      else{
-        $fillmessage="Welcome: Please fill form and submit";
-      }
-
+                    if ($con->query($update_sql) === TRUE) {
+                        $successmsg = "Data Registered successfully! Unique Code: " . $uniqueUserID;
+                    } else {
+                        $errormsg = "Error updating Unique Code: " . $con->error;
+                    }
+                } else {
+                    $errormsg = "Error inserting new user information: " . $con->error;
+                }
+            }
+        }
+    }
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AAFUAMIS | users information </title>
-
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,400,400i,700&display=fallback">
+  <title>AAFUAMIS | User Information Registration</title>
+  <meta name="description" content="Register user information in the AAFUAMIS system.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../assets/plugins/fontawesome-free/css/all.min.css">
-  <link rel="stylesheet" href="../assets/plugins/daterangepicker/daterangepicker.css">
-  <link rel="stylesheet" href="../assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bootstrap-colorpicker/css/bootstrap-colorpicker.min.css">
-  <link rel="stylesheet" href="../assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css">
   <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
   <link rel="stylesheet" href="../assets/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bootstrap4-duallistbox/bootstrap-duallistbox.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bs-stepper/css/bs-stepper.min.css">
-  <link rel="stylesheet" href="../assets/plugins/dropzone/min/dropzone.min.css">
   <link rel="stylesheet" href="../dist/css/adminlte.min.css">
-  <link rel="stylesheet" href="../assets/plugins/flag-icon-css/css/flag-icon.min.css">
+
+  <style>
+    :root {
+      --primary: #008785;
+      --primary-dark: #006967;
+      --primary-light: #e6f6f6;
+      --accent: #f59e0b;
+      --danger: #ef4444;
+      --success: #10b981;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --border-color: #e2e8f0;
+      --bg-surface: #ffffff;
+      --bg-muted: #f8fafc;
+      --radius-lg: 16px;
+      --radius-md: 10px;
+      --shadow-modal: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
+    }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: #0f172a;
+      color: var(--text-main);
+    }
+    .reg-modal-backdrop {
+      position: fixed; inset: 0;
+      background: radial-gradient(circle at center, rgba(15,23,42,0.75) 0%, rgba(2,6,23,0.92) 100%);
+      backdrop-filter: blur(8px);
+      z-index: 1040;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px; overflow-y: auto;
+    }
+    .reg-modal-box {
+      background: var(--bg-surface);
+      width: 100%; max-width: 920px;
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-modal);
+      border: 1px solid rgba(255,255,255,0.2);
+      display: flex; flex-direction: column;
+      height: 90vh;
+      max-height: 860px;
+      min-height: 480px;
+      animation: modalFadeIn 0.3s cubic-bezier(0.16,1,0.3,1) forwards;
+      overflow: hidden; position: relative;
+    }
+    @keyframes modalFadeIn {
+      from { opacity: 0; transform: translateY(24px) scale(0.97); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .modal-hero-header {
+      background: linear-gradient(135deg, #008785 0%, #005655 100%);
+      color: #fff;
+      padding: 22px 28px 18px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      flex-shrink: 0;
+    }
+    .modal-hero-header .hero-meta { display: flex; align-items: center; gap: 16px; }
+    .hero-avatar {
+      width: 52px; height: 52px;
+      background: rgba(255,255,255,0.2);
+      border: 2px solid rgba(255,255,255,0.4);
+      border-radius: 14px; display: flex; align-items: center; justify-content: center;
+      font-size: 24px; color: #fff;
+    }
+    .hero-title-area h4 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+    .hero-title-area .sub { margin-top: 4px; font-size: 13px; color: rgba(255,255,255,0.85); }
+    .modal-close-btn {
+      background: rgba(255,255,255,0.15); border: none; color: #fff;
+      width: 36px; height: 36px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: all 0.2s ease; text-decoration: none !important;
+    }
+    .modal-close-btn:hover { background: rgba(255,255,255,0.3); color:#fff; transform: rotate(90deg); }
+
+    /* Modal Body */
+    .modal-body-scroll {
+      overflow-y: auto;
+      overflow-x: hidden;
+      flex: 1;
+      min-height: 0;
+      padding: 28px 32px 20px;
+      scroll-behavior: smooth;
+    }
+    .modal-body-scroll::-webkit-scrollbar { width: 8px; }
+    .modal-body-scroll::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
+    .modal-body-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    .modal-body-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    .pane-section-title {
+      font-size: 15px; font-weight: 700; color: var(--text-main);
+      margin: 0 0 20px; padding-bottom: 10px;
+      border-bottom: 2px solid var(--primary-light);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .pane-section-title i {
+      width: 32px; height: 32px;
+      background: var(--primary-light);
+      color: var(--primary); border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px;
+    }
+
+    /* Form Styling */
+    .form-label { font-weight: 600; font-size: 13px; color: var(--text-muted); margin-bottom: 6px; }
+    .form-control, .select2-container .select2-selection--single {
+      border-radius: var(--radius-md) !important;
+      border: 1.5px solid var(--border-color) !important;
+      font-size: 14px !important; height: 44px !important;
+      transition: all 0.2s ease;
+    }
+    .form-control:focus { border-color: var(--primary) !important; box-shadow: 0 0 0 3px rgba(0,135,133,0.12) !important; }
+    .select2-container--bootstrap4 .select2-selection--single { height: 44px !important; display: flex !important; align-items: center !important; }
+    .input-with-icon { position: relative; }
+    .input-with-icon .fi { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-muted); z-index: 2; }
+    .input-with-icon input { padding-left: 40px !important; }
+    .field-hint { font-size: 11.5px; color: var(--text-muted); margin-top: 4px; }
+
+    /* Alert Banners */
+    .reg-alert {
+      border-radius: var(--radius-md); padding: 14px 18px;
+      margin-bottom: 20px; display: flex; align-items: flex-start; gap: 12px;
+      font-size: 14px; font-weight: 500;
+    }
+    .reg-alert.success { background: #d1fae5; border-left: 4px solid var(--success); color: #065f46; }
+    .reg-alert.error   { background: #fee2e2; border-left: 4px solid var(--danger); color: #991b1b; }
+    .reg-alert.info    { background: #dbeafe; border-left: 4px solid #3b82f6; color: #1e40af; }
+    .reg-alert i { font-size: 16px; margin-top: 1px; flex-shrink: 0; }
+
+    /* Footer Nav */
+    .modal-footer-nav {
+      padding: 16px 28px;
+      border-top: 1px solid var(--border-color);
+      background: var(--bg-muted);
+      display: flex; justify-content: space-between; align-items: center;
+      flex-shrink: 0;
+    }
+    .btn-step {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 10px 24px; border-radius: var(--radius-md);
+      font-size: 14px; font-weight: 600; cursor: pointer;
+      border: none; transition: all 0.2s ease; text-decoration: none !important;
+    }
+    .btn-step-prev { background: #f1f5f9; color: var(--text-main); }
+    .btn-step-prev:hover { background: #e2e8f0; color: var(--text-main); }
+    .btn-step-submit { background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: #fff; box-shadow: 0 4px 15px rgba(0,135,133,0.3); }
+    .btn-step-submit:hover { box-shadow: 0 6px 20px rgba(0,135,133,0.4); transform: translateY(-1px); color: #fff; }
+
+    .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+    .form-row-1 { margin-bottom: 18px; }
+    @media (max-width: 600px) { .form-row-2 { grid-template-columns: 1fr; } }
+
+    .unique-id-badge {
+      display: inline-block; background: var(--primary-light); color: var(--primary);
+      font-family: monospace; font-size: 15px; font-weight: 700;
+      padding: 6px 16px; border-radius: 8px; border: 1.5px dashed var(--primary);
+      margin-top: 8px;
+    }
+  </style>
 </head>
 <body class="hold-transition sidebar-mini">
 <div class="wrapper">
- 
-  <?php include("includes/header.php");?>
-  <!-- Main Sidebar Container -->
- <?php include("includes/sidebar.php");?>
+  <?php include("includes/header.php"); ?>
+  <?php include("includes/sidebar.php"); ?>
 
-
-  <!-- Content Wrapper. Contains page content -->
   <div class="content-wrapper">
-    <!-- Content Header (Page header) -->
     <section class="content-header">
       <div class="container-fluid">
         <div class="row mb-2">
-          <div class="col-sm-6">
-            <h1>users information</h1>
-          </div>
+          <div class="col-sm-6"><h1>User Information</h1></div>
           <div class="col-sm-6">
             <ol class="breadcrumb float-sm-right">
               <li class="breadcrumb-item"><a href="index.php">Home</a></li>
-              <li class="breadcrumb-item active">Form</li>
+              <li class="breadcrumb-item active">User Information</li>
             </ol>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Main content -->
     <section class="content">
-      <div class="container-fluid">
-       
-        <!-- /.row -->
-   
-        <div class="row">
-        <div class="col-md-12">
-                <?php if($successmsg)
-                        {?>
-                         <div class="card card-success">
-                          <div class="card-header ">
-                            <h3 class="card-title">
-                        <b>Well done!</b> <?php echo htmlentities($successmsg);?>
-                        </h3>
-                        <div class="col-4">
-                       
-                      </div>
-                          </div>
-                        <?php }?>
+      <div class="reg-modal-backdrop">
+        <div class="reg-modal-box">
 
-                        <?php if($errormsg)
-                        {?>
-                         <div class="card card-danger">
-                          <div class="card-header ">
-                            <h3 class="card-title">
-                        <b></b> </b> <?php echo htmlentities($errormsg);?>
-                        </h3>
-                          </div>
-                        <?php } 
+          <!-- Hero Header -->
+          <div class="modal-hero-header">
+            <div class="hero-meta">
+              <div class="hero-avatar"><i class="fas fa-user-edit"></i></div>
+              <div class="hero-title-area">
+                <h4>User Information Registration</h4>
+                <div class="sub">የተጠቃሚዎች መረጃ ምዝገባ ቅጽ</div>
+              </div>
+            </div>
+            <a href="index.php" class="modal-close-btn" title="Back to Dashboard">
+              <i class="fas fa-times"></i>
+            </a>
+          </div>
 
-                         if($fillmessage){ ?>
-                         <div class="card card-info">
-                          <div class="card-header ">
-                            <h3 class="card-title">
-                            <b></b> </b> <?php echo htmlentities($fillmessage);?>
-                            </h3>
-                          </div>
-                          <?php }?>
+          <form action="L_userinformation.php" method="POST" style="display:flex; flex-direction:column; flex:1; min-height:0;">
+            <div class="modal-body-scroll">
 
-                
-              
-              <div class="card-body">
-                <!-- we are adding the accordion ID so Bootstrap's collapse plugin detects it -->
-                <div id="accordion">
-
-                 <form action="L_userinformation.php" method="POST">
-                  <div class="card ">
-                    <div class="card-header">
-                      <h4 class="card-title w-100">
-                        <a class="d-block w-100" data-toggle="collapse" href="#collapseOne">
-                         Basic data
-                        </a>
-                      </h4>
-                    </div>
-                    <div id="collapseOne" class="collapse show" data-parent="#accordion">
-                    <div class="card-body">
-                      <div class="row">
-                          <div class="col-md-6">
-                            <div class="form-group">
-                            <label for="firstname">Full Name</label>
-                            <input type="text" name="firstname" class="form-control" id="firstname" placeholder="" onchange="fullname()" oninput="countSpaces()">
-                            <p id="f" style="color:red;"></p>
-                            </div>
-                          </div>
-                          <div class="col-md-6">
-                            <div class="form-group" style="display:none;" id="inputC1">
-                              <label>Gender</label>
-                              <select name="gender" class="form-control select2bs4" style="width: 100%;" required>
-                                <option selected="selected" value="male">Male</option>
-                                <option value="female">Female</option>
-                              </select>
-                            </div>
-                          </div>
-                      </div>
-                      <div class="row">
-                          <div class="col-md-6">
-                            <div class="form-group" style="display:none;" id="inputC2">
-                            <label for="birthDate">Birth Date</label>
-                            <input type="Date" name="birthDate" class="form-control" id="birthDate" required>
-                            </div>
-                          </div>
-                          <div class="col-md-6">
-                            <div class="form-group" style="display:none;" id="inputC3" >
-                            <label for="block">block</label>
-                            <input type="text" name="block" class="form-control" id="block" placeholder="" required>
-                            </div>
-                          </div>
-                      </div>
-                      <div class="row">
-                          
-                          <div class="col-md-6">
-                            <div class="form-group" style="display:none;" id="inputC4" >
-                            <label for="relationship_status">Work Type / የስራ ዘርፍ</label>
-                            <select name="work_type" class="form-control select2bs4" style="width: 100%;" required>
-                            <option value="">Choose --- </option>
-                            <option value="ከተማ ግብርና">ከተማ ግብርና </option>
-                            <!-- <option value="ንግድ">ንግድ</option>
-                            <option value="ማንፋክቸሪንግ">ማንፋክቸሪንግ</option>
-                            <option value="ኮንስትራክሽን">ኮንስትራክሽን</option>
-                            <option value="በአገልግሎት">በአገልግሎት</option>
-                            <option value="ማእድን ማውጣት">ማእድን ማውጣት</option> -->
-                            </select>
-                            </div>
-                          </div>
-
-                          <div class="col-md-6">
-                           <div class="form-group" style="display:none;" id="inputC5">
-                              <label>Phone Number</label>
-                              <div class="input-group">
-                                <div class="input-group-prepend">
-                                  <span class="input-group-text"><i class="fas fa-phone"></i></span>
-                                </div>
-                                <input type="text" name="phone" class="form-control" data-inputmask='"mask": "999-999-9999"' data-mask>
-                              </div>
-                              <!-- /.input group -->
-                            </div>
-                          </div>
-                          
-                      </div>
-
-                      <div class="row">
-                          <div class="col-md-6">
-                            <div class="form-group" style="display:none;" id="inputC6">
-                              <label for="reg_year"><i class="far fa-calendar-alt mr-1"></i>Registered Year / የተመዘገበበት ዓ/ም</label>
-                              <input type="date" name="reg_year" class="form-control" id="reg_year" placeholder="e.g. 2016, 2017..." min="1980" max="2050" required>
-                              <small class="form-text text-muted">የምዝገባ ዓመተ ምህረት - አሮጌ እና አዲስ ተጠቃሚዎችን ለመለየት (Identify old and new users)</small>
-                            </div>
-                          </div>
-                      </div>
-
-                      <div class="row">
-                         <div class="col-md-12">
-                           <input type="submit" name="submitf" class="btn btn-primary" value="Submit">
-                         </div>
-                      </div>
-                    </div>
-                    </div>
+              <?php if (!empty($successmsg)) { ?>
+                <div class="reg-alert success">
+                  <i class="fas fa-check-circle"></i>
+                  <div>
+                    <strong>Well done!</strong> <?php echo htmlentities($successmsg); ?>
+                    <?php if (!empty($uniqueUserID)) { ?>
+                      <div><span class="unique-id-badge"><?php echo htmlentities($uniqueUserID); ?></span></div>
+                    <?php } ?>
                   </div>
-                      </div>
-                    </div>
+                </div>
+              <?php } ?>
+
+              <?php if (!empty($errormsg)) { ?>
+                <div class="reg-alert error">
+                  <i class="fas fa-exclamation-circle"></i>
+                  <div>
+                    <strong>Error:</strong> <?php echo htmlentities($errormsg); ?>
                   </div>
+                </div>
+              <?php } ?>
 
-                 
+              <!-- Section 1: Basic Information -->
+              <div class="pane-section-title">
+                <i class="fas fa-id-card"></i> Basic Information / መሠረታዊ መረጃ
+              </div>
 
+              <div class="form-row-2">
+                <div>
+                  <label class="form-label">Full Name / ሙሉ ስም <span style="color:var(--danger)">*</span></label>
+                  <div class="input-with-icon">
+                    <i class="fas fa-user fi"></i>
+                    <input type="text" name="firstname" class="form-control" id="firstname" placeholder="First Middle Last" oninput="countSpaces()" required>
+                  </div>
+                  <div id="f" class="field-hint" style="color:var(--danger)"></div>
+                </div>
 
-                  </form>
+                <div>
+                  <label class="form-label">Gender / ጾታ <span style="color:var(--danger)">*</span></label>
+                  <select name="gender" class="form-control select2bs4" style="width: 100%;" required>
+                    <option value="male" selected>Male / ወንድ</option>
+                    <option value="female">Female / ሴት</option>
+                  </select>
                 </div>
               </div>
-              <!-- /.card-body -->
-            </div>
-            <!-- /.card -->
-          </div>
-        </div>
 
+              <div class="form-row-2">
+                <div>
+                  <label class="form-label">Birth Date / የትውልድ ቀን <span style="color:var(--danger)">*</span></label>
+                  <div class="input-with-icon">
+                    <i class="fas fa-calendar-alt fi"></i>
+                    <input type="date" name="birthDate" class="form-control" id="birthDate" required>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="form-label">Block / ብሎክ <span style="color:var(--danger)">*</span></label>
+                  <div class="input-with-icon">
+                    <i class="fas fa-cubes fi"></i>
+                    <input type="text" name="block" class="form-control" id="block" placeholder="Enter block number/name" required>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Section 2: Work & Contact Info -->
+              <div class="pane-section-title" style="margin-top: 15px;">
+                <i class="fas fa-briefcase"></i> Work & Contact Details / የስራ እና አድራሻ መረጃ
+              </div>
+
+              <div class="form-row-2">
+                <div>
+                  <label class="form-label">Work Type / የስራ ዘርፍ <span style="color:var(--danger)">*</span></label>
+                  <select name="work_type" class="form-control select2bs4" style="width: 100%;" required>
+                    <option value="ከተማ ግብርና" selected>ከተማ ግብርና</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label class="form-label">Phone Number / ስልክ ቁጥር <span style="color:var(--danger)">*</span></label>
+                  <div class="input-with-icon">
+                    <i class="fas fa-phone fi"></i>
+                    <input type="text" name="phone" class="form-control" placeholder="0912345678" data-inputmask='"mask": "999-999-9999"' data-mask required>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-row-1">
+                <label class="form-label">Registered Year / የተመዘገበበት ዓ/ም <span style="color:var(--danger)">*</span></label>
+                <div class="input-with-icon">
+                  <i class="far fa-calendar-check fi"></i>
+                  <input type="date" name="reg_year" class="form-control" id="reg_year" min="1980-01-01" max="2050-12-31" required>
+                </div>
+                <div class="field-hint">የምዝገባ ዓመተ ምህረት - አሮጌ እና አዲስ ተጠቃሚዎችን ለመለየት (Identify old and new users)</div>
+              </div>
+
+            </div>
+
+            <!-- Footer Navigation -->
+            <div class="modal-footer-nav">
+              <a href="index.php" class="btn-step btn-step-prev">
+                <i class="fas fa-times"></i> Cancel
+              </a>
+              <button type="submit" name="submitf" class="btn-step btn-step-submit">
+                <i class="fas fa-user-check"></i> Register User Information
+              </button>
+            </div>
+          </form>
+
+        </div>
       </div>
     </section>
   </div>
-  <?php include("includes/footer.php");?>
-  <aside class="control-sidebar control-sidebar-dark">
-  </aside>
+
+  <?php include("includes/footer.php"); ?>
+  <aside class="control-sidebar control-sidebar-dark"></aside>
 </div>
 
 <script src="../assets/plugins/jquery/jquery.min.js"></script>
 <script src="../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
 <script src="../assets/plugins/select2/js/select2.full.min.js"></script>
-<script src="../assets/plugins/bootstrap4-duallistbox/jquery.bootstrap-duallistbox.min.js"></script>
-<script src="../assets/plugins/moment/moment.min.js"></script>
 <script src="../assets/plugins/inputmask/jquery.inputmask.min.js"></script>
-<script src="../assets/plugins/daterangepicker/daterangepicker.js"></script>
-<script src="../assets/plugins/bootstrap-colorpicker/js/bootstrap-colorpicker.min.js"></script>
-<script src="../assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js"></script>
-<script src="../assets/plugins/bootstrap-switch/js/bootstrap-switch.min.js"></script>
-<script src="../assets/plugins/bs-stepper/js/bs-stepper.min.js"></script>
-<script src="../assets/plugins/dropzone/min/dropzone.min.js"></script>
 <script src="../dist/js/adminlte.min.js"></script>
-<script src="../dist/js/demo.js"></script>
-<script> 
-
-function countSpaces() {
-  const fullNameInput = document.getElementById('firstname');
-  var data = document.getElementById("firstname").value;
-  var fIC1 = document.getElementById("inputC1");
-  var fIC2 = document.getElementById("inputC2");
-  var fIC3 = document.getElementById("inputC3");
-  var fIC4 = document.getElementById("inputC4");
-  var fIC5 = document.getElementById("inputC5");
-  var fIC6 = document.getElementById("inputC6");
-
-  var c1 = document.getElementById("card1");
-  var c2 = document.getElementById("card2");
-  var c3 = document.getElementById("card3");
-
-
-  const fullName = fullNameInput.value;
-  const spaceCount = (fullName.match(/ /g) || []).length;
-
-  if(spaceCount==0){
-    document.getElementById("firstname").style.borderColor='red';
-    document.getElementById("f").style.color = "red";
-    document.getElementById("f").innerHTML = "Enter FirstName!";
-    fIC1.style.display = 'none';
-    fIC2.style.display = 'none';
-    fIC3.style.display = 'none';
-    fIC4.style.display = 'none';
-    fIC5.style.display = 'none';
-    if(fIC6) fIC6.style.display = 'none';
-    c1.style.display = 'none';
-    c2.style.display = 'none';
-    c3.style.display = 'none';
-  }
-  else if(spaceCount==1){
-    document.getElementById("firstname").style.borderColor='red';
-    document.getElementById("f").style.color = "red";
-    document.getElementById("f").innerHTML = "Enter MiddleName";
-    fIC1.style.display = 'none';
-    fIC2.style.display = 'none';
-    fIC3.style.display = 'none';
-    fIC4.style.display = 'none';
-    fIC5.style.display = 'none';
-    if(fIC6) fIC6.style.display = 'none';
-    c1.style.display = 'none';
-    c2.style.display = 'none';
-    c3.style.display = 'none';
-  }
-  else if(spaceCount==2){
-    document.getElementById("firstname").style.borderColor='red';
-    document.getElementById("f").style.color = "red";
-    document.getElementById("f").innerHTML = "Enter LastName";
-    fIC1.style.display = 'none';
-    fIC2.style.display = 'none';
-    fIC3.style.display = 'none';
-    fIC4.style.display = 'none';
-    fIC5.style.display = 'none';
-    if(fIC6) fIC6.style.display = 'none';
-    c1.style.display = 'none';
-    c2.style.display = 'none';
-    c3.style.display = 'none';
-  }
-  else if(spaceCount >2){
-    document.getElementById("firstname").style.borderColor='green';
-    document.getElementById("f").style.color = "green";
-    document.getElementById("f").innerHTML = "Wow. You did now!";
-
-    fIC1.style.display = 'block';
-    fIC2.style.display = 'block';
-    fIC3.style.display = 'block';
-    fIC4.style.display = 'block';
-    fIC5.style.display = 'block';
-    if(fIC6) fIC6.style.display = 'block';
-    c1.style.display = 'block';
-    c2.style.display = 'block';
-    c3.style.display = 'block';
-  }
-else {
-      fIC1.style.display = 'none';
-      fIC2.style.display = 'none';
-      fIC3.style.display = 'none';
-      fIC4.style.display = 'none';
-      fIC5.style.display = 'none';
-      if(fIC6) fIC6.style.display = 'none';
-      c1.style.display = 'none';
-      c2.style.display = 'none';
-      c3.style.display = 'none';
-      document.getElementById("f").innerHTML = "Please enter Your fullname. ";
-      document.getElementById("f").style.color = "red";
-      document.getElementById("firstname").style.borderColor='red';
-    } 
-
-
-  console.log('Number of spaces:', spaceCount);
-}
- //=================================
-//== Fullname controller ==
-//=================================
-
-  //=================================
-  //== Previous Subcity controller ==
-  //=================================
-  function psubcity(){
-      var psubcityValue = document.getElementById("p_subcity").value;
-      var previousIC1 = document.getElementById("inputController1");
-      var previousIC2 = document.getElementById("inputController2");
-      var previousIC3 = document.getElementById("inputController3");
-      var previousIC4 = document.getElementById("inputController4");
-
-      if(psubcityValue.length > 3){
-        previousIC1.style.display = 'block';
-        previousIC2.style.display = 'block';
-        previousIC3.style.display = 'block';
-        previousIC4.style.display = 'block';
-        document.getElementById("demo").innerHTML = "You did correctly";
-        document.getElementById("demo").style.color ='green';
-
-      }
-      else {
-        previousIC1.style.display = 'none';
-        previousIC2.style.display = 'none';
-        previousIC3.style.display = 'none';
-        previousIC4.style.display = 'none';
-        document.getElementById("demo").innerHTML = "Please enter subcity. it must greater than 3 charater";
-        document.getElementById("demo").style.color ='red';
-      } 
-      
-      
-  }
-
-  //=================================
-  //== Current Subcity controller ==
-  //=================================
-  function csubcity(){
-      var psubcityValue = document.getElementById("c_subcity").value;
-      var previousIC1 = document.getElementById("inputc1");
-      var previousIC2 = document.getElementById("inputc2");
-      var previousIC3 = document.getElementById("inputc3");
-      var previousIC4 = document.getElementById("inputc4");
-
-      if(psubcityValue.length > 3){
-        previousIC1.style.display = 'block';
-        previousIC2.style.display = 'block';
-        previousIC3.style.display = 'block';
-        previousIC4.style.display = 'block';
-        document.getElementById("c").innerHTML = "correctly you did now!";
-        document.getElementById("c").style.color = "green";
-
-      }
-      else {
-        previousIC1.style.display = 'none';
-        previousIC2.style.display = 'none';
-        previousIC3.style.display = 'none';
-        previousIC4.style.display = 'none';
-        document.getElementById("c").innerHTML = "Please enter subcity name greater than 3 charater";
-        document.getElementById("c").style.color = "red";
-      } 
-      
-      
-  }
-  
-
-  //=================================
-  //== Control different input ======
-  //=================================
-function abWork(){
-    var works = document.getElementById("workAbility").value;
-    var reasonUnable = document.getElementById("reasonUnable");
-    var income = document.getElementById("income");
-    
-    // Perform actions based on the selected value
-  switch (works) {
-    case "unable to work":
-      reasonUnable.style.display = 'block';
-      income.style.display = 'block';
-      break;
-
-    default:
-      reasonUnable.style.display = 'none';
-      income.style.display = 'none';
-    
-  }
-
-}
-
-function disabilitys(){
-    var disable = document.getElementById("disability").value;
-    var disabilityTypes = document.getElementById("disabilityType");
-    
-    // Perform actions based on the selected value
-    switch (disable) {
-      case "Yes":
-        disabilityTypes.style.display = 'block';
-        break;
-      default:
-        disabilityTypes.style.display = 'none';
-
-
-    }
-
-}
-
-function disab(){
-    var disable = document.getElementById("unable_reason").value;
-    var disabilityTypes = document.getElementById("disabilityType");
-    
-    // Perform actions based on the selected value
-    switch (disable) {
-      case "Disability":
-        disabilityTypes.style.display = 'block';
-        break;
-      default:
-        disabilityTypes.style.display = 'none';
-
-
-    }
-
-}
-function haveWork(){
-    var disable = document.getElementById("have_work").value;
-    var workTypes = document.getElementById("workType");
-    
-    // Perform actions based on the selected value
-    switch (disable) {
-      case "Yes":
-        workTypes.style.display = 'block';
-        break;
-      default:
-      workTypes.style.display = 'none';
-
-
-    }
-
-}
-</script>
 <script>
   $(function () {
-    //Initialize Select2 Elements
-    $('.select2').select2()
+    $('.select2bs4').select2({ theme: 'bootstrap4' });
+    $('[data-mask]').inputmask();
+  });
 
-    //Initialize Select2 Elements
-    $('.select2bs4').select2({
-      theme: 'bootstrap4'
-    })
-
-    //Datemask dd/mm/yyyy
-    $('#datemask').inputmask('dd/mm/yyyy', { 'placeholder': 'dd/mm/yyyy' })
-    //Datemask2 mm/dd/yyyy
-    $('#datemask2').inputmask('mm/dd/yyyy', { 'placeholder': 'mm/dd/yyyy' })
-    //Money Euro
-    $('[data-mask]').inputmask()
-
-  
-
-   
-   
-    //Bootstrap Duallistbox
-    $('.duallistbox').bootstrapDualListbox()
-    $("input[data-bootstrap-switch]").each(function(){
-      $(this).bootstrapSwitch('state', $(this).prop('checked'));
-    })
-
-  })
-
-
-  document.addEventListener('DOMContentLoaded', function () {
-    window.stepper = new Stepper(document.querySelector('.bs-stepper'))
-  })
-
-
+  function countSpaces() {
+    var val = document.getElementById('firstname').value;
+    var spaces = (val.match(/ /g) || []).length;
+    var fEl = document.getElementById('f');
+    var inp = document.getElementById('firstname');
+    if (spaces < 2) {
+      inp.style.borderColor = '#ef4444';
+      fEl.innerHTML = spaces === 0 ? 'Enter First Name' : spaces === 1 ? 'Enter Middle Name' : 'Enter Last Name';
+      fEl.style.color = '#ef4444';
+    } else {
+      inp.style.borderColor = '#10b981';
+      fEl.innerHTML = '✓ Valid Full Name';
+      fEl.style.color = '#10b981';
+    }
+  }
 </script>
 </body>
 </html>

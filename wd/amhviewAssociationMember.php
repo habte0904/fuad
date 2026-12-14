@@ -256,7 +256,12 @@ else {
                      $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
                      $ns=mysqli_fetch_array($st);
                      $woredas= $ns['woreda_id'];
-                     $query=mysqli_query($con,"select * from associationmember where users_id='$uid' and woreda_id ='$woredas' order by id DESC");
+                     $subcity= $ns['workplace'];
+                     $where_cond = "(woreda_id='$woredas' OR users_id='$uid')";
+                     if (!empty($subcity)) {
+                         $where_cond .= " AND subcity_id='$subcity'";
+                     }
+                     $query=mysqli_query($con,"select * from associationmember where $where_cond order by id DESC");
                       $nm=0;
                       while($row=mysqli_fetch_array($query))
                       {

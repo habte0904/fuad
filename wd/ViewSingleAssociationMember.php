@@ -2,527 +2,1126 @@
 session_start();
 error_reporting(0);
 include('../database/includes/config.php');
-$errors="";
-$succes = "";
-$fillmessage="";
-$uid=$_SESSION['id'];
-$AssocID = $_GET['cid'];
-if(strlen($_SESSION['wadmin'])==0)
-  { 
+
+$uid = $_SESSION['id'] ?? '';
+if (empty($_SESSION['wadmin'])) {
     header('location:../index.php');
+    exit;
 }
-else {
-  if(isset($_GET['data']) && $_GET['action']=='del')
-    {
-    $userid=$_GET['data'];
-    $query=mysqli_query($con,"delete from associationmember where id='$userid'");
-    $succes = "Successfuly Deleted!";
-    
+
+$AssocID = intval($_GET['cid'] ?? 0);
+if ($AssocID <= 0 && isset($_GET['data'])) {
+    $AssocID = intval($_GET['data']);
+}
+
+// ─── Resolve the current user's status, woreda & permissions ─────────────────
+$u_status     = '';
+$u_woreda_id  = 0;
+$u_subcity_id = 0;
+$u_woredaname = '';
+$can_edit     = false;
+$can_delete   = false;
+
+if (!empty($uid)) {
+    $u_res = mysqli_query($con, "
+        SELECT u.userStatus, u.woreda_id, u.workplace, w.woredaname 
+        FROM users u 
+        LEFT JOIN woreda w ON w.id = u.woreda_id 
+        WHERE u.id = '$uid' LIMIT 1
+    ");
+    if ($u_res && $u_row = mysqli_fetch_assoc($u_res)) {
+        $u_status     = $u_row['userStatus'] ?? '';
+        $u_woreda_id  = (int)($u_row['woreda_id'] ?? 0);
+        $u_subcity_id = (int)($u_row['workplace'] ?? 0);
+        $u_woredaname = $u_row['woredaname'] ?? '';
     }
+
+    if ($u_status === 'admin') {
+        $can_edit   = true;
+        $can_delete = true;
+    } else {
+        $p_res = mysqli_query($con, "SELECT can_edit, can_delete FROM permissions1 WHERE users_id = '$uid' LIMIT 1");
+        if ($p_res && mysqli_num_rows($p_res) > 0) {
+            $p_row      = mysqli_fetch_assoc($p_res);
+            $can_edit   = (($p_row['can_edit'] ?? '') === 'on');
+            $can_delete = (($p_row['can_delete'] ?? '') === 'on');
+        } else {
+            $p_res2 = mysqli_query($con, "SELECT can_edit, can_delete FROM permissions WHERE users_id = '$uid' LIMIT 1");
+            if ($p_res2 && mysqli_num_rows($p_res2) > 0) {
+                $p_row2     = mysqli_fetch_assoc($p_res2);
+                $can_edit   = (($p_row2['can_edit'] ?? '') === 'on');
+                $can_delete = (($p_row2['can_delete'] ?? '') === 'on');
+            }
+        }
+    }
+}
+
+// ─── Fetch Association Details ──────────────────────────────────────────────
+$assoc_name     = 'Association #' . $AssocID;
+$assoc_year     = '';
+$assoc_subcity  = '';
+$assoc_woreda   = '';
+$assoc_finance  = '';
+$assoc_worktype = '';
+$assoc_code     = '';
+
+if ($AssocID > 0) {
+    $assoc_q = mysqli_query($con, "
+        SELECT fa.*, s.subcityname, w.woredaname 
+        FROM farmer_association fa 
+        LEFT JOIN subcity s ON s.id = fa.subcity_id 
+        LEFT JOIN woreda w ON w.id = fa.woreda_id 
+        WHERE fa.id = '$AssocID' LIMIT 1
+    ");
+    if ($assoc_q && mysqli_num_rows($assoc_q) > 0) {
+        $assoc_data     = mysqli_fetch_assoc($assoc_q);
+        $assoc_name     = $assoc_data['association_name'] ?? ('Association #' . $AssocID);
+        $assoc_year     = $assoc_data['association_year'] ?? '';
+        $assoc_subcity  = $assoc_data['subcityname'] ?? '';
+        $assoc_woreda   = $assoc_data['woredaname'] ?? '';
+        $assoc_finance  = $assoc_data['finance'] ?? '';
+        $assoc_worktype = $assoc_data['work_type'] ?? '';
+        $assoc_code     = $assoc_data['code'] ?? '';
+    } else {
+        // Fallback to l_association
+        $assoc_q2 = mysqli_query($con, "
+            SELECT fa.*, s.subcityname, w.woredaname 
+            FROM l_association fa 
+            LEFT JOIN subcity s ON s.id = fa.subcity_id 
+            LEFT JOIN woreda w ON w.id = fa.woreda_id 
+            WHERE fa.id = '$AssocID' LIMIT 1
+        ");
+        if ($assoc_q2 && mysqli_num_rows($assoc_q2) > 0) {
+            $assoc_data     = mysqli_fetch_assoc($assoc_q2);
+            $assoc_name     = $assoc_data['association_name'] ?? ('Association #' . $AssocID);
+            $assoc_year     = $assoc_data['association_year'] ?? '';
+            $assoc_subcity  = $assoc_data['subcityname'] ?? '';
+            $assoc_woreda   = $assoc_data['woredaname'] ?? '';
+            $assoc_finance  = $assoc_data['finance'] ?? '';
+            $assoc_worktype = $assoc_data['work_type'] ?? '';
+            $assoc_code     = $assoc_data['code'] ?? '';
+        }
+    }
+}
+
+// ─── Modal Edit POST Handler ────────────────────────────────────────────────
+if (isset($_POST['update_assoc_member'])) {
+    if (!$can_edit) {
+        header("Location: ViewSingleAssociationMember.php?cid=$AssocID&del_err=1&dmsg=" . urlencode("Permission denied."));
+        exit;
+    }
+    $rec_id     = intval($_POST['record_id']);
+    $reg_status = mysqli_real_escape_string($con, trim($_POST['registered_status'] ?? ''));
+    $zone       = mysqli_real_escape_string($con, trim($_POST['zones'] ?? ''));
+    $phone      = mysqli_real_escape_string($con, trim($_POST['phone'] ?? ''));
+
+    $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
+    $up_sql = "UPDATE associationmember SET 
+        registered_status = '$reg_status',
+        zones = '$zone',
+        phone = '$phone'
+        WHERE id = '$rec_id' $owner_check";
+
+    if (mysqli_query($con, $up_sql)) {
+        header("Location: ViewSingleAssociationMember.php?cid=$AssocID&del_ok=1&dmsg=" . urlencode("Member record updated successfully."));
+    } else {
+        header("Location: ViewSingleAssociationMember.php?cid=$AssocID&del_err=1&dmsg=" . urlencode("Update error: " . mysqli_error($con)));
+    }
+    exit;
+}
+
+// ─── Handle Delete (GET) ────────────────────────────────────────────────────
+$delete_msg = '';
+if ((isset($_GET['del']) && !empty($_GET['del'])) || (isset($_GET['data']) && ($_GET['action'] ?? '') === 'del')) {
+    $del_id = intval($_GET['del'] ?? $_GET['data']);
+    if (!$can_delete) {
+        $delete_msg = 'error:You do not have permission to delete records.';
+    } else {
+        $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
+        $del_q = mysqli_query($con, "DELETE FROM associationmember WHERE id = '$del_id' $owner_check");
+        if ($del_q && mysqli_affected_rows($con) > 0) {
+            $delete_msg = 'success:Member removed from association successfully.';
+        } else {
+            $delete_msg = 'error:Record could not be deleted or was already removed.';
+        }
+    }
+    $qs = $_GET;
+    unset($qs['del'], $qs['data'], $qs['action']);
+    $type = strpos($delete_msg, 'success') === 0 ? 'del_ok' : 'del_err';
+    $msg  = urlencode(substr($delete_msg, strpos($delete_msg, ':') + 1));
+    header("Location: ViewSingleAssociationMember.php?" . http_build_query($qs) . "&$type=1&dmsg=$msg");
+    exit;
+}
+
+// ─── Helper function to resolve member details ──────────────────────────────
+function getMemberDetails($con, $row) {
+    $member_code = mysqli_real_escape_string($con, trim($row['member_id'] ?? ''));
+    $status      = trim($row['registered_status'] ?? '');
+    
+    $fullname = '';
+    $gender = '';
+    $worktype = '';
+    $workfield = '';
+    $subcityname = '';
+    $woredaname = '';
+    $phone = $row['phone'] ?? '';
+    $zone = $row['zones'] ?? '';
+
+    $m_data = null;
+
+    if ($status === "አርሶ አደር") {
+        $q = mysqli_query($con, "
+            SELECT f.*, s.subcityname, wr.woredaname 
+            FROM farmersdb f 
+            LEFT JOIN subcity s ON f.subcity_id = s.id 
+            LEFT JOIN woreda wr ON f.woreda_id = wr.id 
+            WHERE f.reg_code_no = '$member_code' LIMIT 1
+        ");
+        if ($q && mysqli_num_rows($q) > 0) $m_data = mysqli_fetch_assoc($q);
+    } elseif ($status === "የአርሶ አደር ቤተሰብ") {
+        $q = mysqli_query($con, "
+            SELECT f.*, s.subcityname, wr.woredaname 
+            FROM farmerfamilydb f 
+            LEFT JOIN subcity s ON f.subcity_id = s.id 
+            LEFT JOIN woreda wr ON f.woreda_id = wr.id 
+            WHERE f.reg_code_no = '$member_code' LIMIT 1
+        ");
+        if ($q && mysqli_num_rows($q) > 0) $m_data = mysqli_fetch_assoc($q);
+    } else {
+        $q = mysqli_query($con, "
+            SELECT f.*, s.subcityname, wr.woredaname 
+            FROM l_userinformation f 
+            LEFT JOIN subcity s ON f.subcity_id = s.id 
+            LEFT JOIN woreda wr ON f.woreda_id = wr.id 
+            WHERE f.reg_code_no = '$member_code' LIMIT 1
+        ");
+        if ($q && mysqli_num_rows($q) > 0) {
+            $m_data = mysqli_fetch_assoc($q);
+        } else {
+            $q2 = mysqli_query($con, "
+                SELECT f.*, s.subcityname, wr.woredaname 
+                FROM farmersdb f 
+                LEFT JOIN subcity s ON f.subcity_id = s.id 
+                LEFT JOIN woreda wr ON f.woreda_id = wr.id 
+                WHERE f.reg_code_no = '$member_code' LIMIT 1
+            ");
+            if ($q2 && mysqli_num_rows($q2) > 0) $m_data = mysqli_fetch_assoc($q2);
+        }
+    }
+
+    if ($m_data) {
+        $fullname    = $m_data['fullname'] ?? '';
+        $gender      = $m_data['gender'] ?? '';
+        $worktype    = $m_data['work_type'] ?? '';
+        $workfield   = $m_data['work_field_wants_engage'] ?? ($m_data['blocks'] ?? '');
+        $subcityname = $m_data['subcityname'] ?? '';
+        $woredaname  = $m_data['woredaname'] ?? '';
+        if (empty($phone)) {
+            $phone = $m_data['c_phone_no'] ?? ($m_data['phone'] ?? '');
+        }
+        if (empty($zone)) {
+            $zone = $m_data['c_seferi'] ?? ($m_data['blocks'] ?? '');
+        }
+    }
+
+    // Fallback subcity and woreda from associationmember itself if still empty
+    if (empty($subcityname) && !empty($row['subcity_id'])) {
+        $sc_id = intval($row['subcity_id']);
+        $sc_q = mysqli_query($con, "SELECT subcityname FROM subcity WHERE id = '$sc_id' LIMIT 1");
+        if ($sc_q && $sc_r = mysqli_fetch_assoc($sc_q)) $subcityname = $sc_r['subcityname'];
+    }
+    if (empty($woredaname) && !empty($row['woreda_id'])) {
+        $wd_id = intval($row['woreda_id']);
+        $wd_q = mysqli_query($con, "SELECT woredaname FROM woreda WHERE id = '$wd_id' LIMIT 1");
+        if ($wd_q && $wd_r = mysqli_fetch_assoc($wd_q)) $woredaname = $wd_r['woredaname'];
+    }
+
+    return [
+        'fullname'    => $fullname ?: ($member_code ?: 'N/A'),
+        'gender'      => $gender ?: '-',
+        'worktype'    => $worktype ?: '-',
+        'workfield'   => $workfield ?: '-',
+        'subcityname' => $subcityname ?: 'N/A',
+        'woredaname'  => $woredaname ?: 'N/A',
+        'phone'       => $phone ?: '-',
+        'zone'        => $zone ?: '-'
+    ];
+}
+
+// ─── Filters & Server-side Pagination ───────────────────────────────────────
+$per_page = isset($_GET['per_page']) ? (int)$_GET['per_page'] : 25;
+if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
+
+$page          = max(1, (int)($_GET['page'] ?? 1));
+$search        = trim($_GET['search'] ?? '');
+$filter_status = trim($_GET['status'] ?? '');
+$filter_gender = trim($_GET['gender'] ?? '');
+
+$where_parts = [];
+$where_parts[] = "t.assoc_id = '$AssocID'";
+
+if ($u_status !== 'admin') {
+    if ($u_woreda_id > 0) {
+        $where_parts[] = "(t.woreda_id = '$u_woreda_id' OR t.users_id = '$uid')";
+    } else {
+        $where_parts[] = "t.users_id = '$uid'";
+    }
+}
+
+if (!empty($filter_status) && $filter_status !== 'All') {
+    $st_esc = mysqli_real_escape_string($con, $filter_status);
+    $where_parts[] = "t.registered_status = '$st_esc'";
+}
+
+if (!empty($search)) {
+    $search_escaped = mysqli_real_escape_string($con, $search);
+    $matched_codes = [];
+    $name_q1 = mysqli_query($con, "SELECT reg_code_no FROM farmersdb WHERE fullname LIKE '%$search_escaped%' LIMIT 50");
+    if ($name_q1) { while($nr = mysqli_fetch_assoc($name_q1)) { $matched_codes[] = "'" . mysqli_real_escape_string($con, $nr['reg_code_no']) . "'"; } }
+    $name_q2 = mysqli_query($con, "SELECT reg_code_no FROM farmerfamilydb WHERE fullname LIKE '%$search_escaped%' LIMIT 50");
+    if ($name_q2) { while($nr = mysqli_fetch_assoc($name_q2)) { $matched_codes[] = "'" . mysqli_real_escape_string($con, $nr['reg_code_no']) . "'"; } }
+    $name_q3 = mysqli_query($con, "SELECT reg_code_no FROM l_userinformation WHERE fullname LIKE '%$search_escaped%' LIMIT 50");
+    if ($name_q3) { while($nr = mysqli_fetch_assoc($name_q3)) { $matched_codes[] = "'" . mysqli_real_escape_string($con, $nr['reg_code_no']) . "'"; } }
+
+    $name_in = !empty($matched_codes) ? " OR t.member_id IN (" . implode(',', array_unique($matched_codes)) . ")" : "";
+    $where_parts[] = "(t.code LIKE '%$search_escaped%' OR t.member_id LIKE '%$search_escaped%' OR t.phone LIKE '%$search_escaped%' OR t.zones LIKE '%$search_escaped%' OR t.registered_status LIKE '%$search_escaped%' $name_in)";
+}
+
+if (!empty($filter_gender) && $filter_gender !== 'All') {
+    $g_esc = mysqli_real_escape_string($con, $filter_gender);
+    $g_codes = [];
+    $gq1 = mysqli_query($con, "SELECT reg_code_no FROM farmersdb WHERE gender = '$g_esc' LIMIT 200");
+    if ($gq1) { while($r = mysqli_fetch_assoc($gq1)) { $g_codes[] = "'" . mysqli_real_escape_string($con, $r['reg_code_no']) . "'"; } }
+    $gq2 = mysqli_query($con, "SELECT reg_code_no FROM farmerfamilydb WHERE gender = '$g_esc' LIMIT 200");
+    if ($gq2) { while($r = mysqli_fetch_assoc($gq2)) { $g_codes[] = "'" . mysqli_real_escape_string($con, $r['reg_code_no']) . "'"; } }
+    $gq3 = mysqli_query($con, "SELECT reg_code_no FROM l_userinformation WHERE gender = '$g_esc' LIMIT 200");
+    if ($gq3) { while($r = mysqli_fetch_assoc($gq3)) { $g_codes[] = "'" . mysqli_real_escape_string($con, $r['reg_code_no']) . "'"; } }
+    if (!empty($g_codes)) {
+        $where_parts[] = "t.member_id IN (" . implode(',', array_unique($g_codes)) . ")";
+    } else {
+        $where_parts[] = "1=0";
+    }
+}
+
+$where_sql = !empty($where_parts) ? 'WHERE ' . implode(' AND ', $where_parts) : '';
+
+// ─── Instant CSV Export ─────────────────────────────────────────────────────
+if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+    $export_query = mysqli_query($con, "
+        SELECT t.* 
+        FROM associationmember t
+        $where_sql
+        ORDER BY t.id DESC
+    ");
+
+    $safe_assoc_file = preg_replace('/[^A-Za-z0-9_-]/', '_', $assoc_name) ?: 'association';
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename=association_members_' . $safe_assoc_file . '_' . date('Y-m-d_His') . '.csv');
+    $out = fopen('php://output', 'w');
+    fprintf($out, chr(0xEF).chr(0xBB).chr(0xBF));
+    fputcsv($out, ['#', 'Subscriber Status', 'Member Code', 'Full Name', 'Gender', 'Work Type', 'Work Field', 'Subcity', 'Woreda', 'Zone / Seferi', 'Phone', 'Association Name', 'Year']);
+
+    $n = 0;
+    while ($row = mysqli_fetch_assoc($export_query)) {
+        $n++;
+        $m = getMemberDetails($con, $row);
+        fputcsv($out, [
+            $n,
+            $row['registered_status'] ?? '',
+            $row['code'] ?? '',
+            $m['fullname'],
+            $m['gender'],
+            $m['worktype'],
+            $m['workfield'],
+            $m['subcityname'],
+            $m['woredaname'],
+            $m['zone'],
+            $m['phone'],
+            $assoc_name,
+            $assoc_year
+        ]);
+    }
+    fclose($out);
+    exit;
+}
+
+// ─── Total Count & Pagination ───────────────────────────────────────────────
+$count_result = mysqli_query($con, "SELECT COUNT(*) FROM associationmember t $where_sql");
+$total_rows   = $count_result ? (int)mysqli_fetch_row($count_result)[0] : 0;
+$total_pages  = max(1, ceil($total_rows / $per_page));
+$page         = min($page, $total_pages);
+$offset       = ($page - 1) * $per_page;
+
+// ─── Fetch Records ──────────────────────────────────────────────────────────
+$records = [];
+$q = mysqli_query($con, "
+    SELECT t.* 
+    FROM associationmember t
+    $where_sql
+    ORDER BY t.id DESC
+    LIMIT $per_page OFFSET $offset
+");
+if ($q) {
+    while ($row = mysqli_fetch_assoc($q)) {
+        $records[] = $row;
+    }
+}
+
+// ─── Live Stats Calculation for Association ─────────────────────────────────
+$where_base_parts = ["t.assoc_id = '$AssocID'"];
+if ($u_status !== 'admin') {
+    if ($u_woreda_id > 0) {
+        $where_base_parts[] = "(t.woreda_id = '$u_woreda_id' OR t.users_id = '$uid')";
+    } else {
+        $where_base_parts[] = "t.users_id = '$uid'";
+    }
+}
+$where_base_sql = "WHERE " . implode(' AND ', $where_base_parts);
+
+$all_assoc_members_q = mysqli_query($con, "SELECT member_id, registered_status FROM associationmember t $where_base_sql");
+$count_male   = 0;
+$count_female = 0;
+$count_total  = 0;
+if ($all_assoc_members_q) {
+    while ($am = mysqli_fetch_assoc($all_assoc_members_q)) {
+        $count_total++;
+        $m_id = mysqli_real_escape_string($con, $am['member_id']);
+        $st   = $am['registered_status'];
+        $tbl  = ($st === 'አርሶ አደር') ? 'farmersdb' : (($st === 'የአርሶ አደር ቤተሰብ') ? 'farmerfamilydb' : 'l_userinformation');
+        $g_res = mysqli_query($con, "SELECT gender FROM $tbl WHERE reg_code_no = '$m_id' LIMIT 1");
+        $g_val = '';
+        if ($g_res && $gr = mysqli_fetch_assoc($g_res)) {
+            $g_val = strtolower($gr['gender'] ?? '');
+        } else {
+            $g_res2 = mysqli_query($con, "SELECT gender FROM farmersdb WHERE reg_code_no = '$m_id' LIMIT 1");
+            if ($g_res2 && $gr2 = mysqli_fetch_assoc($g_res2)) {
+                $g_val = strtolower($gr2['gender'] ?? '');
+            }
+        }
+        if ($g_val === 'male' || $g_val === 'ወንድ') {
+            $count_male++;
+        } elseif ($g_val === 'female' || $g_val === 'ሴት') {
+            $count_female++;
+        }
+    }
+}
+$stats = ['total' => $count_total, 'males' => $count_male, 'females' => $count_female];
+
+// Distinct statuses for filter
+$status_q = mysqli_query($con, "
+    SELECT DISTINCT registered_status 
+    FROM associationmember 
+    WHERE assoc_id = '$AssocID' AND registered_status IS NOT NULL AND registered_status != ''
+    ORDER BY registered_status
+");
+$statuses_list = [];
+if ($status_q) {
+    while ($sq = mysqli_fetch_assoc($status_q)) {
+        $statuses_list[] = $sq['registered_status'];
+    }
+}
+if (empty($statuses_list)) {
+    $statuses_list = ['አርሶ አደር', 'የአርሶ አደር ቤተሰብ'];
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><?php 
-                    $farmers_id=$row['assoc_id'];
-                    $farmers = mysqli_query($con,"SELECT * FROM farmer_association WHERE id = '$AssocID'");
-                    $ws=mysqli_fetch_array($farmers);
-                    $farmersCode= $ws['association_name'];
-                    echo htmlentities($farmersCode);
-                    ?> Association Member</title>
-
-  <!-- stylesheet -->
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:300,400,400i,700&display=fallback">
+  <title><?= htmlspecialchars($assoc_name) ?> - Association Members | FUADIMS</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="../assets/plugins/fontawesome-free/css/all.min.css">
-  <link rel="stylesheet" href="https://code.ionicframework.com/ionicons/2.0.1/css/ionicons.min.css">
-  <link rel="stylesheet" href="../assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css">
-  <link rel="stylesheet" href="../assets/plugins/jqvmap/jqvmap.min.css">
   <link rel="stylesheet" href="../dist/css/adminlte.min.css">
-  <link rel="stylesheet" href="../assets/plugins/overlayScrollbars/css/OverlayScrollbars.min.css">
-  <link rel="stylesheet" href="../assets/plugins/daterangepicker/daterangepicker.css">
-  <link rel="stylesheet" href="../assets/plugins/summernote/summernote-bs4.min.css">
-
-
-
-
-  <link rel="stylesheet" href="../assets/plugins/daterangepicker/daterangepicker.css">
-  <link rel="stylesheet" href="../assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css">
-  <link rel="stylesheet" href="../assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/select2/css/select2.min.css">
-  <link rel="stylesheet" href="../assets/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bootstrap4-duallistbox/bootstrap-duallistbox.min.css">
-  <link rel="stylesheet" href="../assets/plugins/bs-stepper/css/bs-stepper.min.css">
-  <link rel="stylesheet" href="../assets/plugins/dropzone/min/dropzone.min.css">
-  <link rel="stylesheet" href="../assets/dist/css/adminlte.min.css">
-
-   <!-- DataTables -->
-  <link rel="stylesheet" href="../assets/plugins/datatables-bs4/css/dataTables.bootstrap4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/datatables-responsive/css/responsive.bootstrap4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/datatables-buttons/css/buttons.bootstrap4.min.css">
-  <link rel="stylesheet" href="../assets/plugins/flag-icon-css/css/flag-icon.min.css">
   <style>
-  tr:hover {background-image: linear-gradient(to right, pink, orange,gray);}
- </style>
+    :root {
+      --brand: #008785;
+      --brand-dark: #006866;
+      --brand-light: #e6f6f5;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --bg: #f1f5f9;
+    }
+    body { font-family: 'Plus Jakarta Sans', sans-serif !important; background: var(--bg); }
 
+    /* Page card */
+    .page-card { background:#fff; border-radius:14px; border:1px solid var(--border);
+                 box-shadow:0 2px 8px rgba(15,23,42,.05); margin-bottom:20px; overflow:hidden; }
+    .page-card .card-header-custom {
+      background: linear-gradient(135deg, #008785 0%, #005a58 100%);
+      padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    }
+    .page-card .card-header-custom h2 { color:#fff; margin:0; font-size:18px; font-weight:700; }
+    .page-card .card-header-custom p  { color:#c7eeec; margin:0; font-size:13px; }
+
+    .btn-tbl-action { width:30px; height:30px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none !important; transition:all .2s; font-size:12px; border:none; cursor:pointer; }
+    .btn-tbl-action.edit { background: #e0f2fe; color: #0284c7; }
+    .btn-tbl-action.edit:hover { background: #0284c7; color: #fff; }
+    .btn-tbl-action.del { background: #fee2e2; color: #dc2626; margin-left:4px; }
+    .btn-tbl-action.del:hover { background: #dc2626; color: #fff; }
+
+    /* Flash notification */
+    .flash-alert { padding:11px 18px; border-radius:10px; font-size:13px; font-weight:600;
+                   margin-bottom:0; display:flex; align-items:center; gap:8px; }
+    .flash-alert.success { background:#dcfce7; color:#166534; border:1px solid #bbf7d0; }
+    .flash-alert.error   { background:#fee2e2; color:#991b1b; border:1px solid #fecaca; }
+
+    .stat-chip { background:rgba(255,255,255,.15); border:1px solid rgba(255,255,255,.2);
+                 border-radius:9999px; padding:4px 14px; color:#fff;
+                 font-size:12.5px; font-weight:600; white-space:nowrap; }
+
+    /* Toolbar */
+    .toolbar { padding:16px 20px; border-bottom:1px solid var(--border);
+               display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#fafcfd; }
+    .toolbar input[type=text], .toolbar select {
+      border:1px solid var(--border); border-radius:8px; padding:7px 12px;
+      font-size:13px; background:#fff; color:var(--text); outline:none;
+      transition:border-color .2s;
+    }
+    .toolbar input[type=text]:focus, .toolbar select:focus { border-color:var(--brand); }
+    .search-wrap { position:relative; flex:1; min-width:180px; max-width:280px; }
+    .search-wrap i { position:absolute; left:10px; top:50%; transform:translateY(-50%); color:var(--muted); }
+    .search-wrap input { padding-left:32px; width:100%; }
+
+    .btn-brand { background:var(--brand); color:#fff; border:none; border-radius:8px;
+                 padding:7px 18px; font-size:13px; font-weight:600; cursor:pointer;
+                 transition:background .2s; display:inline-flex; align-items:center; gap:6px; text-decoration:none !important; }
+    .btn-brand:hover { background:var(--brand-dark); color:#fff; }
+    .btn-outline-brand { background:#fff; color:var(--brand); border:1.5px solid var(--brand);
+                         border-radius:8px; padding:6px 16px; font-size:13px; font-weight:600;
+                         cursor:pointer; transition:all .2s; text-decoration:none !important; display:inline-flex; align-items:center; gap:6px; }
+    .btn-outline-brand:hover { background:var(--brand-light); }
+    .btn-export { background:#fff; color:#0f766e; border:1.5px solid #0f766e; border-radius:8px; padding:6px 14px; font-size:13px; font-weight:600; text-decoration:none !important; display:inline-flex; align-items:center; gap:6px; transition:all .2s; }
+    .btn-export:hover { background:#0f766e; color:#fff; }
+
+    /* Table */
+    .table-wrap { overflow-x:auto; }
+    table.modern { width:100%; border-collapse:collapse; }
+    table.modern thead th {
+      background:#f8fafc; color:var(--muted); font-size:11.5px; font-weight:700;
+      text-transform:uppercase; letter-spacing:.5px;
+      padding:11px 14px; border-bottom:2px solid var(--border); white-space:nowrap;
+    }
+    table.modern tbody td { padding:11px 14px; font-size:13px; border-bottom:1px solid #f1f5f9; vertical-align:middle; color:var(--text); }
+    table.modern tbody tr:hover { background:#f8fafc; }
+    table.modern tbody tr:last-child td { border-bottom:none; }
+
+    /* Badges */
+    .badge-pill { display:inline-block; padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; }
+    .badge-male     { background:#e0f2fe; color:#0369a1; }
+    .badge-female   { background:#fce7f3; color:#be185d; }
+    .badge-subcity  { background:#ecfdf5; color:#065f46; font-weight:600; }
+    .badge-woreda   { background:#f1f5f9; color:#475569; font-weight:600; }
+    .badge-status   { background:#eff6ff; color:#1d4ed8; font-weight:600; }
+
+    /* Pagination */
+    .pagination-wrap { padding:14px 20px; border-top:1px solid var(--border);
+                       display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+    .pagination-info { font-size:13px; color:var(--muted); }
+    .pagination-nav { display:flex; gap:4px; align-items:center; flex-wrap:wrap; }
+    .pag-btn { display:inline-flex; align-items:center; justify-content:center;
+               min-width:34px; height:34px; padding:0 10px;
+               border-radius:8px; border:1px solid var(--border); background:#fff;
+               font-size:13px; font-weight:600; color:var(--text); text-decoration:none !important;
+               transition:all .2s; }
+    .pag-btn:hover { border-color:var(--brand); color:var(--brand); }
+    .pag-btn.active { background:var(--brand); color:#fff; border-color:var(--brand); }
+    .pag-btn.disabled { opacity:.4; pointer-events:none; }
+
+    /* Empty state */
+    .no-results { text-align:center; padding:48px 20px; color:var(--muted); }
+    .no-results i { font-size:36px; margin-bottom:12px; color:#cbd5e1; }
+    .no-results p { font-size:14px; margin:0; }
+
+    /* Professional Modal Styles */
+    .modal-modern .modal-content {
+      border: none;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
+      background: #ffffff;
+    }
+    .modal-modern .modal-header {
+      background: linear-gradient(135deg, #0f766e 0%, #008785 50%, #0d9488 100%);
+      color: #ffffff;
+      padding: 1.15rem 1.6rem;
+      border-bottom: none;
+      position: relative;
+    }
+    .modal-modern .modal-header .close {
+      color: #ffffff;
+      opacity: 0.85;
+      text-shadow: none;
+      font-weight: 300;
+      font-size: 1.6rem;
+      transition: all 0.2s ease;
+      outline: none;
+      margin: -0.5rem -0.5rem -0.5rem auto;
+      padding: 0.5rem;
+    }
+    .modal-modern .modal-header .close:hover {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+    .modal-header-icon-box {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(8px);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      color: #ffffff;
+      margin-right: 14px;
+      flex-shrink: 0;
+    }
+    .modal-section-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+      transition: all 0.2s ease;
+    }
+    .modal-section-card:hover {
+      border-color: #cbd5e1;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.03);
+    }
+    .modal-section-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f766e;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .form-label-modern {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 4px;
+      display: block;
+    }
+    .form-label-modern i {
+      color: #0d9488;
+      margin-right: 3px;
+    }
+    .form-control-modern {
+      border-radius: 8px;
+      border: 1.5px solid #e2e8f0;
+      font-size: 13.5px;
+      height: 38px;
+      padding: 6px 12px;
+      color: #0f172a;
+      background-color: #ffffff;
+      transition: all 0.2s ease;
+      width: 100%;
+    }
+    .form-control-modern:focus {
+      border-color: #008785;
+      box-shadow: 0 0 0 3px rgba(0, 135, 133, 0.15);
+      background-color: #ffffff;
+      outline: none;
+    }
+    .modal-footer-modern {
+      background: #f8fafc;
+      border-top: 1px solid #e2e8f0;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .btn-save-modern {
+      background: linear-gradient(135deg, #008785 0%, #0d9488 100%);
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 13.5px;
+      padding: 8px 22px;
+      border-radius: 9px;
+      border: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 4px 12px rgba(0, 135, 133, 0.25);
+      transition: all 0.2s ease;
+      cursor: pointer;
+    }
+    .btn-save-modern:hover {
+      background: linear-gradient(135deg, #00706e 0%, #0b8277 100%);
+      color: #ffffff;
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(0, 135, 133, 0.35);
+    }
+    .btn-cancel-modern {
+      background: #ffffff;
+      color: #64748b;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 8px 18px;
+      border-radius: 9px;
+      border: 1.5px solid #cbd5e1;
+      transition: all 0.2s ease;
+      cursor: pointer;
+    }
+    .btn-cancel-modern:hover {
+      background: #f1f5f9;
+      color: #334155;
+      border-color: #94a3b8;
+    }
+    .badge-header-info {
+      background: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+  </style>
 </head>
-<body class="hold-transition sidebar-mini layout-fixed">
+<body class="hold-transition sidebar-mini">
 <div class="wrapper">
+  <?php include("includes/header.php"); ?>
+  <?php include("includes/sidebar.php"); ?>
 
-
-  <!-- Navbar -->
-  <?php include("includes/header.php")?>
-
-  <!-- Sidebar -->
-  <?php include("includes/sidebar.php")?>
-  
-
-  <!-- Content Wrapper. Contains page content -->
   <div class="content-wrapper">
-    <!-- Content Header (Page header) -->
-    <div class="content-header">
+    <!-- Content Header -->
+    <div class="content-header pb-0">
       <div class="container-fluid">
-        <div class="row mb-2">
-          <div class="col-sm-6">
-            <h1 class="m-0">Association Members Data</h1>
-          </div><!-- /.col -->
-          <div class="col-sm-6">
-            <ol class="breadcrumb float-sm-right">
-              <li class="breadcrumb-item"><a href="index.php">Home</a></li>
-              <li class="breadcrumb-item active">Members Data</li>
-            </ol>
-          </div><!-- /.col -->
-        </div><!-- /.row -->
-      </div><!-- /.container-fluid -->
-    </div>
-    <!-- /.content-header -->
-
-    <!-- Main content -->
-    <section class="content">
-      <div class="container-fluid">
-        <div class="row">
-      
-        <div class="col-lg-12 col-12">
-            <?php if($succes)
-            {?>
-              <div class="card card-success">
-              <div class="card-header ">
-                <h3 class="card-title">
-            <b></b> <?php echo htmlentities($succes);?>
-            </h3>
-              </div>
-            <?php } else { ?>
-              <div class="card card-info">
-              <div class="card-header " >
-                <h3 class="card-title">
-                <Strong> <th> <?php 
-                    $farmers_id=$row['assoc_id'];
-                    $farmers = mysqli_query($con,"SELECT * FROM farmer_association WHERE id = '$AssocID'");
-                    $ws=mysqli_fetch_array($farmers);
-                    $farmersCode= $ws['association_name'];
-                    echo htmlentities($farmersCode);
-                    ?>
-                       Association member</th></Strong>
-                </h3>
-              </div>
-              <?php }?>
-         
-              <!-- /.card-header -->
-              <div class="card-body">
-                <table id="example1" class="table table-bordered table-sm ">
-                  <thead>
-                  <tr>
-                    <th>No</th>
-                    <th>Subscriber status</th>
-                    <th>Code</th>
-                    <th>Association</th>
-                    <th>Year</th>
-                    <th>Member</th>
-                    <th>Gender</th>
-                    <th>Work Type</th>
-                    <th>Work Field</th>
-                    <th>Subcity</th>
-                    <th>Woreda</th>
-                    <th>Zone</th>
-                    <th>Phone</th>
-                    <th>Delete</th>
-                  </tr>
-                  </thead>
-                  <tbody>
-                  <?php
-                     $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
-                     $ns=mysqli_fetch_array($st);
-                     $woredas= $ns['woreda_id'];
-                     $query=mysqli_query($con,"select * from associationmember where users_id='$uid' and woreda_id ='$woredas' and assoc_id = '$AssocID' order by id DESC");
-                      $nm=0;
-                      while($row=mysqli_fetch_array($query))
-                      {
-                      $nm=$nm+1 ;
-                     
-                    ?>   
-
-                  <tr>
-                  <td><?php echo htmlentities($nm);?></td>
-                  <td><?php echo htmlentities($row['registered_status']);?></td>
-                  <td><?php echo htmlentities($row['code']);?></td>
-                  <td><?php 
-                    $farmers_id=$row['assoc_id'];
-                    $farmers = mysqli_query($con,"SELECT * FROM farmer_association WHERE id = '$farmers_id'");
-                    $ws=mysqli_fetch_array($farmers);
-                    $farmersCode= $ws['association_name'];
-                    echo htmlentities($farmersCode);
-                    ?>
-                    </td>
-                    <td><?php 
-                    $farmers_id=$row['assoc_id'];
-                    $farmers = mysqli_query($con,"SELECT * FROM farmer_association WHERE id = '$farmers_id'");
-                    $ws=mysqli_fetch_array($farmers);
-                    $farmersCode= $ws['association_year'];
-                    echo htmlentities($farmersCode);
-                    ?>
-                    </td>
-                    
-                    <?php 
-                    $farmers_id=$row['member_id'];
-                    $status = $row['registered_status'];
-                    
-                    if ($status=="አርሶ አደር") {
-                      $farmers = mysqli_query($con,"SELECT * FROM farmersdb WHERE reg_code_no = '$farmers_id'");
-                    }
-                    elseif($status== "የአርሶ አደር ቤተሰብ") {
-                      $farmers = mysqli_query($con,"SELECT * FROM farmerfamilydb WHERE reg_code_no = '$farmers_id'");
-                    }
-                    else{
-
-                    }
-                    $w=mysqli_fetch_array($farmers);
-                    $fullname1= $w['fullname'];
-                    $gender1 = $w['gender'];
-                    $worktype1= $w['work_type'];
-                    $workfield1= $w['work_field_wants_engage'];
-                    $subcity1 = $w['subcity_id'];
-                    $woreda1 = $w['woreda_id'];
-                    ?>
-                    <td><?php echo htmlentities($fullname1);?> </td>
-                    <td><?php  echo htmlentities($gender1); ?> </td>
-                    <td><?php echo htmlentities($worktype1); ?></td>
-                    <td> <?php echo htmlentities($workfield1); ?> </td>
-                    <td><?php 
-                    $wna = mysqli_query($con,"SELECT * FROM subcity WHERE id = '$subcity1'");
-                    $s=mysqli_fetch_array($wna);
-                    $subcityname= $s['subcityname'];
-                    echo htmlentities($subcityname);
-                    ?>
-                    </td>
-                    <td><?php 
-                    $wna = mysqli_query($con,"SELECT * FROM woreda WHERE id = '$woreda1'");
-                    $s=mysqli_fetch_array($wna);
-                    $woredaname= $s['woredaname'];
-                    echo htmlentities($woredaname);
-                    ?>
-                    </td>
-                    <td><?php echo htmlentities($row['zones']);?></td>
-                    <td><?php echo htmlentities($row['phone']);?></td>
-                    <td > 
-                    <a href="viewSingleAssociationMember.php?data=<?php echo htmlentities($row['id']);?>&&action=del" title="Delete" onClick="return confirm('Do you really want to delete ?')">
-                      <button type="button" class="btn btn-danger"><i class="fas fa-trash"></i></button></a>     
-                  </td>
-
-                    
-                   
-                  </tr>
-                  <?php   }?>
-                  </tbody>
-                 
-                </table>
-              </div>
-              <!-- /.card-body -->
-
-
-              <div class="modal fade" id="modal-lg">
-                  <div class="modal-dialog modal-lg">
-                    <div class="modal-content">
-                      <div class="modal-header">
-                        <h4 class="modal-title">Large Modal</h4>
-                        <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                          <span aria-hidden="true">&times;</span>
-                        </button>
-                      </div>
-                      <div class="modal-body">
-                        <p>One fine body&hellip;</p>
-                      </div>
-                      <div class="modal-footer justify-content-between">
-                        <button type="button" class="btn btn-default" data-dismiss="modal">Close</button>
-                        <button type="button" class="btn btn-primary">Save changes</button>
-                      </div>
-                    </div>
-                    <!-- /.modal-content -->
-                  </div>
-                  <!-- /.modal-dialog -->
-                </div>
-            </div>
-                </div>
-              </div>
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+          <div>
+            <h4 class="m-0 font-weight-bold" style="color:#0f172a;">
+              <i class="fas fa-users mr-2" style="color:var(--brand);"></i>የማህበር አባላት መረጃ (Association Members)
+            </h4>
+            <small class="text-muted">
+              ማህበር (Association): <strong style="color:var(--brand-dark);"><?= htmlspecialchars($assoc_name) ?></strong>
+              <?php if (!empty($assoc_year)): ?> &bull; ዓ.ም (Year): <strong><?= htmlspecialchars($assoc_year) ?></strong><?php endif; ?>
+              <?php if (!empty($assoc_subcity)): ?> &bull; ክፍለ ከተማ (Subcity): <?= htmlspecialchars($assoc_subcity) ?><?php endif; ?>
+              <?php if (!empty($assoc_woreda)): ?> &bull; ወረዳ (Woreda): <?= htmlspecialchars($assoc_woreda) ?><?php endif; ?>
+            </small>
           </div>
-        <!-- /.row (main row) -->
-      </div><!-- /.container-fluid -->
-    </section>
-    <!-- /.content -->
+          <div class="d-flex align-items-center gap-2">
+            <a href="viewAssociation.php" class="btn-outline-brand">
+              <i class="fas fa-arrow-left"></i> ወደ ማህበራት ዝርዝር (Back)
+            </a>
+            <a href="?<?= http_build_query(array_merge($_GET, ['export'=>'csv', 'cid'=>$AssocID])) ?>" class="btn-export">
+              <i class="fas fa-file-csv"></i> Export CSV
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="content">
+      <div class="container-fluid">
+
+        <?php if (!empty($_GET['del_ok']) || !empty($_GET['del_err'])): ?>
+          <div class="flash-alert <?= !empty($_GET['del_ok']) ? 'success' : 'error' ?> mb-3">
+            <i class="fas <?= !empty($_GET['del_ok']) ? 'fa-check-circle' : 'fa-exclamation-circle' ?>"></i>
+            <?= htmlspecialchars($_GET['dmsg'] ?? (!empty($_GET['del_ok']) ? 'Operation completed successfully.' : 'Operation failed.')) ?>
+          </div>
+        <?php endif; ?>
+
+        <div class="page-card">
+
+          <!-- Card Header with Gradient and Live Stats -->
+          <div class="card-header-custom">
+            <div>
+              <h2><i class="fas fa-id-badge mr-2"></i><?= htmlspecialchars($assoc_name) ?></h2>
+              <p>Total <?= number_format($total_rows) ?> registered members matching criteria</p>
+            </div>
+            <div class="d-flex gap-2 flex-wrap">
+              <span class="stat-chip"><i class="fas fa-users mr-1"></i><?= number_format((int)$stats['total']) ?> Total</span>
+              <span class="stat-chip"><i class="fas fa-male mr-1"></i><?= number_format((int)$stats['males']) ?> Male</span>
+              <span class="stat-chip"><i class="fas fa-female mr-1"></i><?= number_format((int)$stats['females']) ?> Female</span>
+            </div>
+          </div>
+
+          <!-- Toolbar: Search + Multi-Filters -->
+          <form method="GET" action="ViewSingleAssociationMember.php" id="filterForm">
+            <input type="hidden" name="cid" value="<?= $AssocID ?>">
+            <div class="toolbar">
+              <div class="search-wrap">
+                <i class="fas fa-search"></i>
+                <input type="text" name="search" id="searchInput" placeholder="Search name, code, phone, zone…" value="<?= htmlspecialchars($search) ?>">
+              </div>
+
+              <!-- Woreda Tag Indicator -->
+              <?php if (!empty($u_woredaname)): ?>
+                <span class="stat-chip" style="background:#008785; color:#fff; border-radius:8px; padding:6px 12px; font-size:13px;" title="Data scoped to this Woreda">
+                  <i class="fas fa-map-marker-alt mr-1"></i>Woreda <?= htmlspecialchars($u_woredaname) ?>
+                </span>
+              <?php endif; ?>
+
+              <!-- Subscriber Status Filter -->
+              <select name="status" onchange="document.getElementById('filterForm').submit()">
+                <option value="All">All Member Statuses</option>
+                <?php foreach ($statuses_list as $stt): ?>
+                  <option value="<?= htmlspecialchars($stt) ?>" <?= $filter_status === $stt ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($stt) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+
+              <!-- Gender Filter -->
+              <select name="gender" onchange="document.getElementById('filterForm').submit()">
+                <option value="All">All Genders</option>
+                <option value="male" <?= strtolower($filter_gender) === 'male' ? 'selected' : '' ?>>Male</option>
+                <option value="female" <?= strtolower($filter_gender) === 'female' ? 'selected' : '' ?>>Female</option>
+              </select>
+
+              <!-- Per Page -->
+              <select name="per_page" onchange="document.getElementById('filterForm').submit()">
+                <?php foreach ([10, 25, 50, 100] as $pp): ?>
+                  <option value="<?= $pp ?>" <?= $per_page == $pp ? 'selected' : '' ?>><?= $pp ?> per page</option>
+                <?php endforeach; ?>
+              </select>
+
+              <button type="submit" class="btn-brand">
+                <i class="fas fa-search"></i> Search
+              </button>
+
+              <?php if (!empty($search) || ($filter_status !== '' && $filter_status !== 'All') || ($filter_gender !== '' && $filter_gender !== 'All')): ?>
+                <a href="ViewSingleAssociationMember.php?cid=<?= $AssocID ?>" class="btn-outline-brand">
+                  <i class="fas fa-times"></i> Clear
+                </a>
+              <?php endif; ?>
+
+              <input type="hidden" name="page" value="1">
+            </div>
+          </form>
+
+          <!-- Table -->
+          <div class="table-wrap">
+            <table class="modern">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Subscriber Status</th>
+                  <th>Member Code</th>
+                  <th>Full Name</th>
+                  <th>Gender</th>
+                  <th>Work Type</th>
+                  <th>Work Field</th>
+                  <th>Subcity</th>
+                  <th>Woreda</th>
+                  <th>Zone / Seferi</th>
+                  <th>Phone</th>
+                  <?php if ($can_edit || $can_delete): ?>
+                    <th style="text-align:center;">Action</th>
+                  <?php endif; ?>
+                </tr>
+              </thead>
+              <tbody>
+                <?php if (empty($records)): ?>
+                  <tr>
+                    <td colspan="<?= ($can_edit || $can_delete) ? 12 : 11 ?>">
+                      <div class="no-results">
+                        <i class="fas fa-search d-block"></i>
+                        <p>No members found<?= !empty($search) ? ' for "'.htmlspecialchars($search).'"' : '' ?> in this association.</p>
+                      </div>
+                    </td>
+                  </tr>
+                <?php else: ?>
+                  <?php 
+                    $row_num = $offset; 
+                    foreach ($records as $row): 
+                      $row_num++;
+                      $m = getMemberDetails($con, $row);
+                      $gender_val   = strtolower($m['gender'] ?? '');
+                      $gender_badge = ($gender_val === 'female' || $gender_val === 'ሴት') ? 'badge-female' : (($gender_val === 'male' || $gender_val === 'ወንድ') ? 'badge-male' : 'badge-woreda');
+                  ?>
+                    <tr>
+                      <td class="text-muted" style="font-size:12px;"><?= $row_num ?></td>
+                      <td>
+                        <span class="badge-pill badge-status">
+                          <?= htmlspecialchars($row['registered_status'] ?: 'አባል') ?>
+                        </span>
+                      </td>
+                      <td>
+                        <code style="background:#f1f5f9; padding:2px 6px; border-radius:4px; font-size:11.5px; color:#475569; font-weight:600;">
+                          <?= htmlspecialchars($row['code'] ?: ($row['member_id'] ?: '-')) ?>
+                        </code>
+                      </td>
+                      <td>
+                        <div style="font-weight:600; font-size:13.5px; color:#0f172a;">
+                          <?= htmlspecialchars($m['fullname']) ?>
+                        </div>
+                      </td>
+                      <td>
+                        <span class="badge-pill <?= $gender_badge ?>">
+                          <?= htmlspecialchars(ucfirst($m['gender'] ?? '-')) ?>
+                        </span>
+                      </td>
+                      <td>
+                        <span style="font-weight:500; color:#334155;">
+                          <?= htmlspecialchars($m['worktype'] ?: '-') ?>
+                        </span>
+                      </td>
+                      <td style="color:#64748b; font-size:12.5px;">
+                        <?= htmlspecialchars($m['workfield'] ?: '-') ?>
+                      </td>
+                      <td>
+                        <span class="badge-pill badge-subcity">
+                          <?= htmlspecialchars($m['subcityname'] ?: 'N/A') ?>
+                        </span>
+                      </td>
+                      <td>
+                        <span class="badge-pill badge-woreda">
+                          <?= htmlspecialchars($m['woredaname'] ?: 'N/A') ?>
+                        </span>
+                      </td>
+                      <td style="color:#64748b; font-size:12.5px;">
+                        <?= htmlspecialchars($m['zone'] ?: '-') ?>
+                      </td>
+                      <td style="font-size:12.5px; color:#475569;">
+                        <?= htmlspecialchars($m['phone'] ?: '-') ?>
+                      </td>
+                      <?php if ($can_edit || $can_delete): ?>
+                        <td style="text-align:center; white-space:nowrap;">
+                          <?php if ($can_edit): ?>
+                            <button type="button" class="btn-tbl-action edit" title="Edit Member Details"
+                              data-id="<?= $row['id'] ?>"
+                              data-code="<?= htmlspecialchars($row['code'] ?: ($row['member_id'] ?? ''), ENT_QUOTES) ?>"
+                              data-fullname="<?= htmlspecialchars($m['fullname'] ?? '', ENT_QUOTES) ?>"
+                              data-status="<?= htmlspecialchars($row['registered_status'] ?? '', ENT_QUOTES) ?>"
+                              data-zone="<?= htmlspecialchars($row['zones'] ?? '', ENT_QUOTES) ?>"
+                              data-phone="<?= htmlspecialchars($row['phone'] ?? '', ENT_QUOTES) ?>"
+                              onclick="openEditMemberModal(this)">
+                              <i class="fas fa-edit"></i>
+                            </button>
+                          <?php endif; ?>
+                          <?php if ($can_delete): ?>
+                            <a href="ViewSingleAssociationMember.php?<?= http_build_query(array_merge(array_diff_key($_GET, ['del'=>1,'del_ok'=>1,'del_err'=>1,'dmsg'=>1]), ['cid'=>$AssocID])) ?>&del=<?= $row['id'] ?>"
+                               class="btn-tbl-action del" title="Remove Member"
+                               onclick="return confirm('Are you sure you want to remove <?= addslashes(htmlspecialchars($m['fullname'])) ?> from this association?')">
+                              <i class="fas fa-trash-alt"></i>
+                            </a>
+                          <?php endif; ?>
+                        </td>
+                      <?php endif; ?>
+                    </tr>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Pagination Footer -->
+          <div class="pagination-wrap">
+            <div class="pagination-info">
+              Showing <strong><?= $total_rows > 0 ? ($offset + 1) : 0 ?>–<?= min($offset + $per_page, $total_rows) ?></strong>
+              of <strong><?= number_format($total_rows) ?></strong> records
+            </div>
+
+            <div class="pagination-nav">
+              <!-- First & Prev -->
+              <a href="?<?= http_build_query(array_merge($_GET, ['cid'=>$AssocID, 'page'=>1])) ?>"
+                 class="pag-btn <?= $page<=1?'disabled':'' ?>" title="First Page">
+                <i class="fas fa-angle-double-left"></i>
+              </a>
+              <a href="?<?= http_build_query(array_merge($_GET, ['cid'=>$AssocID, 'page'=>max(1,$page-1)])) ?>"
+                 class="pag-btn <?= $page<=1?'disabled':'' ?>" title="Previous Page">
+                <i class="fas fa-angle-left"></i>
+              </a>
+
+              <!-- Page numbers (window of 5 pages) -->
+              <?php
+                $start_page = max(1, $page - 2);
+                $end_page   = min($total_pages, $page + 2);
+                for ($p = $start_page; $p <= $end_page; $p++):
+              ?>
+                <a href="?<?= http_build_query(array_merge($_GET, ['cid'=>$AssocID, 'page'=>$p])) ?>"
+                   class="pag-btn <?= $p==$page?'active':'' ?>">
+                  <?= $p ?>
+                </a>
+              <?php endfor; ?>
+
+              <!-- Next & Last -->
+              <a href="?<?= http_build_query(array_merge($_GET, ['cid'=>$AssocID, 'page'=>min($total_pages,$page+1)])) ?>"
+                 class="pag-btn <?= $page>=$total_pages?'disabled':'' ?>" title="Next Page">
+                <i class="fas fa-angle-right"></i>
+              </a>
+              <a href="?<?= http_build_query(array_merge($_GET, ['cid'=>$AssocID, 'page'=>$total_pages])) ?>"
+                 class="pag-btn <?= $page>=$total_pages?'disabled':'' ?>" title="Last Page">
+                <i class="fas fa-angle-double-right"></i>
+              </a>
+            </div>
+          </div>
+
+        </div><!-- /.page-card -->
+      </div>
+    </div>
   </div>
-  <!-- /.content-wrapper -->
-  <?php include("includes/footer.php");?>
-  <!-- Control Sidebar -->
-  <aside class="control-sidebar control-sidebar-dark">
-    <!-- Control sidebar content goes here -->
-  </aside>
-  <!-- /.control-sidebar -->
+
+  <!-- ========================================================================= -->
+  <!-- Professional Edit Modal for Association Member                             -->
+  <!-- ========================================================================= -->
+  <div class="modal fade modal-modern" id="editMemberModal" tabindex="-1" role="dialog" aria-labelledby="editMemberModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+      <div class="modal-content">
+        
+        <!-- Modal Header -->
+        <div class="modal-header">
+          <div class="d-flex align-items-center">
+            <div class="modal-header-icon-box">
+              <i class="fas fa-user-edit"></i>
+            </div>
+            <div>
+              <h5 class="modal-title font-weight-bold mb-1" id="editMemberModalLabel" style="font-size:16px; letter-spacing:-0.2px;">
+                የአባል መረጃ ማስተካከል &bull; Edit Association Member
+              </h5>
+              <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="badge-header-info">
+                  <i class="fas fa-barcode"></i> <span id="mem_badge_code">Code: -</span>
+                </span>
+                <span class="badge-header-info">
+                  <i class="fas fa-user"></i> <span id="mem_badge_name">Name: -</span>
+                </span>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+
+        <!-- Modal Form -->
+        <form action="ViewSingleAssociationMember.php?cid=<?= $AssocID ?>" method="POST" id="editMemberForm">
+          <input type="hidden" name="record_id" id="mem_record_id">
+
+          <div class="modal-body px-4 py-3" style="max-height: calc(85vh - 140px); overflow-y: auto;">
+            
+            <!-- SECTION 1: Member Data -->
+            <div class="modal-section-card">
+              <div class="modal-section-title">
+                <i class="fas fa-id-card"></i> 1. የአባል መረጃ (Member Data)
+              </div>
+              
+              <div class="row">
+                <div class="col-md-6 form-group mb-3">
+                  <label class="form-label-modern"><i class="fas fa-user"></i> ሙሉ ስም (Full Name)</label>
+                  <input type="text" id="mem_fullname" class="form-control-modern" readonly style="background:#f8fafc; color:#475569;">
+                </div>
+
+                <div class="col-md-6 form-group mb-3">
+                  <label class="form-label-modern"><i class="fas fa-tag"></i> የተመዝጋቢ ሁኔታ (Subscriber Status)</label>
+                  <select name="registered_status" id="mem_reg_status" class="form-control-modern" required>
+                    <option value="አርሶ አደር">አርሶ አደር (Farmer)</option>
+                    <option value="የአርሶ አደር ቤተሰብ">የአርሶ አደር ቤተሰብ (Farmer Family)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="col-md-6 form-group mb-2">
+                  <label class="form-label-modern"><i class="fas fa-map-marker-alt"></i> ዞን / ሰፈር (Zone / Seferi)</label>
+                  <input type="text" name="zones" id="mem_zones" class="form-control-modern" placeholder="Zone / Seferi">
+                </div>
+                <div class="col-md-6 form-group mb-2">
+                  <label class="form-label-modern"><i class="fas fa-phone"></i> ስልክ ቁጥር (Phone)</label>
+                  <input type="text" name="phone" id="mem_phone" class="form-control-modern" placeholder="09...">
+                </div>
+              </div>
+            </div>
+
+            <!-- SECTION 2: Association Context -->
+            <div class="modal-section-card mb-0">
+              <div class="modal-section-title">
+                <i class="fas fa-building"></i> 2. የተመደበበት ማህበር (Assigned Association)
+              </div>
+
+              <div class="row">
+                <div class="col-md-8 form-group mb-2">
+                  <label class="form-label-modern"><i class="fas fa-users"></i> የማህበር ስም (Association Name)</label>
+                  <input type="text" class="form-control-modern" value="<?= htmlspecialchars($assoc_name) ?>" readonly style="background:#f8fafc; color:#475569;">
+                </div>
+
+                <div class="col-md-4 form-group mb-2">
+                  <label class="form-label-modern"><i class="far fa-calendar-alt"></i> ዓ/ም (Year)</label>
+                  <input type="text" class="form-control-modern" value="<?= htmlspecialchars($assoc_year ?: '-') ?>" readonly style="background:#f8fafc; color:#475569;">
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Modal Footer -->
+          <div class="modal-footer-modern">
+            <button type="button" class="btn-cancel-modern" data-dismiss="modal">
+              <i class="fas fa-times mr-1"></i> Cancel / ሰርዝ
+            </button>
+            <button type="submit" name="update_assoc_member" class="btn-save-modern">
+              <i class="fas fa-check-circle mr-1"></i> Save Changes / ለውጦችን መዝግብ
+            </button>
+          </div>
+        </form>
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+  function openEditMemberModal(btn) {
+    var recId    = btn.getAttribute('data-id') || '';
+    var code     = btn.getAttribute('data-code') || ('#' + recId);
+    var fullname = btn.getAttribute('data-fullname') || 'N/A';
+    var status   = btn.getAttribute('data-status') || '';
+    var zone     = btn.getAttribute('data-zone') || '';
+    var phone    = btn.getAttribute('data-phone') || '';
+
+    document.getElementById('mem_record_id').value = recId;
+    document.getElementById('mem_badge_code').textContent = 'Code: ' + code;
+    document.getElementById('mem_badge_name').textContent = fullname;
+
+    document.getElementById('mem_fullname').value = fullname;
+    document.getElementById('mem_zones').value = zone;
+    document.getElementById('mem_phone').value = phone;
+
+    var sSel = document.getElementById('mem_reg_status');
+    if (sSel) {
+      for (var i = 0; i < sSel.options.length; i++) {
+        if (sSel.options[i].value === status) {
+          sSel.selectedIndex = i;
+          break;
+        }
+      }
+    }
+
+    $('#editMemberModal').modal('show');
+  }
+  </script>
+
+  <?php include("includes/footer.php"); ?>
+  <aside class="control-sidebar control-sidebar-dark"></aside>
 </div>
-<!-- ./wrapper -->
-<script>
-$(function () {
-  $.validator.setDefaults({
-    submitHandler: function () {
-      alert( "Form successful submitted!" );
-    }
-  });
-  $('#quickForm').validate({
-    rules: {
-      email: {
-        required: true,
-        email: true,
-      },
-      password: {
-        required: true,
-        minlength: 6
-      },
-      terms: {
-        required: true
-      },
-    },
-    messages: {
-      email: {
-        required: "Please enter a email address",
-        email: "Please enter a valid email address"
-      },
-      password: {
-        required: "Please provide a password",
-        minlength: "Your password must be at least 5 characters long"
-      },
-      terms: "Please accept our terms"
-    },
-    errorElement: 'span',
-    errorPlacement: function (error, element) {
-      error.addClass('invalid-feedback');
-      element.closest('.form-group').append(error);
-    },
-    highlight: function (element, errorClass, validClass) {
-      $(element).addClass('is-invalid');
-    },
-    unhighlight: function (element, errorClass, validClass) {
-      $(element).removeClass('is-invalid');
-    }
-  });
-});
-</script>
-<script src="includes/js/control.js"></script>
-<script src="../assets/plugins/jquery-validation/jquery.validate.min.js"></script>
-<script src="../assets/plugins/jquery-validation/additional-methods.min.js"></script>
-<script src="../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
+
 <script src="../assets/plugins/jquery/jquery.min.js"></script>
-<script src="../assets/plugins/jquery-ui/jquery-ui.min.js"></script>
 <script src="../assets/plugins/bootstrap/js/bootstrap.bundle.min.js"></script>
-<script src="../assets/plugins/chart.js/Chart.min.js"></script>
-<script src="../assets/plugins/sparklines/sparkline.js"></script>
-<script src="../assets/plugins/jqvmap/jquery.vmap.min.js"></script>
-<script src="../assets/plugins/jqvmap/maps/jquery.vmap.usa.js"></script>
-<script src="../assets/plugins/jquery-knob/jquery.knob.min.js"></script>
-<script src="../assets/plugins/moment/moment.min.js"></script>
-<script src="../assets/plugins/daterangepicker/daterangepicker.js"></script>
-<script src="../assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js"></script>
-<script src="../assets/plugins/summernote/summernote-bs4.min.js"></script>
-<script src="../assets/plugins/overlayScrollbars/js/jquery.overlayScrollbars.min.js"></script>
 <script src="../dist/js/adminlte.js"></script>
-<script src="../dist/js/pages/dashboard.js"></script>
-<script src="../assets/plugins/select2/js/select2.full.min.js"></script>
-<script src="../assets/plugins/bootstrap4-duallistbox/jquery.bootstrap-duallistbox.min.js"></script>
-<script src="../assets/plugins/moment/moment.min.js"></script>
-<script src="../assets/plugins/inputmask/jquery.inputmask.min.js"></script>
-<script src="../assets/plugins/daterangepicker/daterangepicker.js"></script>
-<script src="../assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js"></script>
-<script src="../assets/plugins/bootstrap-switch/js/bootstrap-switch.min.js"></script>
-<script src="../assets/plugins/bs-stepper/js/bs-stepper.min.js"></script>
-<script src="../assets/plugins/dropzone/min/dropzone.min.js"></script>
-<script src="../dist/js/demo.js"></script>
-
-<!-- DataTables  & Plugins -->
-<script src="../assets/plugins/datatables/jquery.dataTables.min.js"></script>
-<script src="../assets/plugins/datatables-bs4/js/dataTables.bootstrap4.min.js"></script>
-<script src="../assets/plugins/datatables-responsive/js/dataTables.responsive.min.js"></script>
-<script src="../assets/plugins/datatables-responsive/js/responsive.bootstrap4.min.js"></script>
-<script src="../assets/plugins/datatables-buttons/js/dataTables.buttons.min.js"></script>
-<script src="../assets/plugins/datatables-buttons/js/buttons.bootstrap4.min.js"></script>
-<script src="../assets/plugins/jszip/jszip.min.js"></script>
-<script src="../assets/plugins/pdfmake/pdfmake.min.js"></script>
-<script src="../assets/plugins/pdfmake/vfs_fonts.js"></script>
-<script src="../assets/plugins/datatables-buttons/js/buttons.html5.min.js"></script>
-<script src="../assets/plugins/datatables-buttons/js/buttons.print.min.js"></script>
-<script src="../assets/plugins/datatables-buttons/js/buttons.colVis.min.js"></script>
 <script>
-  $(function () {
-    $("#example1").DataTable({
-      "responsive": true, "lengthChange": false, "autoWidth": false,
-      "buttons": ["copy", "csv", "excel", "pdf", "print",]
-    }).buttons().container().appendTo('#example1_wrapper .col-md-6:eq(0)');
-    $('#example2').DataTable({
-      "paging": true,
-      "lengthChange": false,
-      "searching": false,
-      "ordering": true,
-      "info": true,
-      "autoWidth": false,
-      "responsive": true,
-    });
+// Live search with debounce — auto submits form after 400ms without typing
+var searchTimer;
+var searchInput = document.getElementById('searchInput');
+if (searchInput) {
+  searchInput.addEventListener('input', function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      var p = document.querySelector('input[name="page"]');
+      if (p) p.value = 1;
+      document.getElementById('filterForm').submit();
+    }, 400);
   });
-</script>
-
-<script>
-  
-  $(function () {
-    //Initialize Select2 Elements
-    $('.select2').select2()
-
-    //Initialize Select2 Elements
-    $('.select2bs4').select2({
-      theme: 'bootstrap4'
-    })
-
-    //Datemask dd/mm/yyyy
-    $('#datemask').inputmask('dd/mm/yyyy', { 'placeholder': 'dd/mm/yyyy' })
-    //Datemask2 mm/dd/yyyy
-    $('#datemask2').inputmask('mm/dd/yyyy', { 'placeholder': 'mm/dd/yyyy' })
-    //Money Euro
-    $('[data-mask]').inputmask()
-
-    //Date picker
-    $('#reservationdate').datetimepicker({
-        format: 'L'
-    });
-
-    //Date and time picker
-    $('#reservationdatetime').datetimepicker({ icons: { time: 'far fa-clock' } });
-
-    //Date range picker
-    $('#reservation').daterangepicker()
-    //Date range picker with time picker
-    $('#reservationtime').daterangepicker({
-      timePicker: true,
-      timePickerIncrement: 30,
-      locale: {
-        format: 'MM/DD/YYYY hh:mm A'
-      }
-    })
-    //Date range as a button
-    $('#daterange-btn').daterangepicker(
-      {
-        ranges   : {
-          'Today'       : [moment(), moment()],
-          'Yesterday'   : [moment().subtract(1, 'days'), moment().subtract(1, 'days')],
-          'Last 7 Days' : [moment().subtract(6, 'days'), moment()],
-          'Last 30 Days': [moment().subtract(29, 'days'), moment()],
-          'This Month'  : [moment().startOf('month'), moment().endOf('month')],
-          'Last Month'  : [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')]
-        },
-        startDate: moment().subtract(29, 'days'),
-        endDate  : moment()
-      },
-      function (start, end) {
-        $('#reportrange span').html(start.format('MMMM D, YYYY') + ' - ' + end.format('MMMM D, YYYY'))
-      }
-    )
-
-    //Timepicker
-    $('#timepicker').datetimepicker({
-      format: 'LT'
-    })
-
-    //Bootstrap Duallistbox
-    $('.duallistbox').bootstrapDualListbox()
-
-    //Colorpicker
-    $('.my-colorpicker1').colorpicker()
-    //color picker with addon
-    $('.my-colorpicker2').colorpicker()
-
-    $('.my-colorpicker2').on('colorpickerChange', function(event) {
-      $('.my-colorpicker2 .fa-square').css('color', event.color.toString());
-    })
-
-    $("input[data-bootstrap-switch]").each(function(){
-      $(this).bootstrapSwitch('state', $(this).prop('checked'));
-    })
-
-  })
-  // BS-Stepper Init
-  document.addEventListener('DOMContentLoaded', function () {
-    window.stepper = new Stepper(document.querySelector('.bs-stepper'))
-  })
-
-  // DropzoneJS Demo Code Start
-  Dropzone.autoDiscover = false
-
-  // Get the template HTML and remove it from the doumenthe template HTML and remove it from the doument
-  var previewNode = document.querySelector("#template")
-  previewNode.id = ""
-  var previewTemplate = previewNode.parentNode.innerHTML
-  previewNode.parentNode.removeChild(previewNode)
-
-  var myDropzone = new Dropzone(document.body, { // Make the whole body a dropzone
-    url: "/target-url", // Set the url
-    thumbnailWidth: 80,
-    thumbnailHeight: 80,
-    parallelUploads: 20,
-    previewTemplate: previewTemplate,
-    autoQueue: false, // Make sure the files aren't queued until manually added
-    previewsContainer: "#previews", // Define the container to display the previews
-    clickable: ".fileinput-button" // Define the element that should be used as click trigger to select files.
-  })
-
-  myDropzone.on("addedfile", function(file) {
-    // Hookup the start button
-    file.previewElement.querySelector(".start").onclick = function() { myDropzone.enqueueFile(file) }
-  })
-
-  // Update the total progress bar
-  myDropzone.on("totaluploadprogress", function(progress) {
-    document.querySelector("#total-progress .progress-bar").style.width = progress + "%"
-  })
-
-  myDropzone.on("sending", function(file) {
-    // Show the total progress bar when upload starts
-    document.querySelector("#total-progress").style.opacity = "1"
-    // And disable the start button
-    file.previewElement.querySelector(".start").setAttribute("disabled", "disabled")
-  })
-
-  // Hide the total progress bar when nothing's uploading anymore
-  myDropzone.on("queuecomplete", function(progress) {
-    document.querySelector("#total-progress").style.opacity = "0"
-  })
-
-  // Setup the buttons for all transfers
-  // The "add files" button doesn't need to be setup because the config
-  // `clickable` has already been specified.
-  document.querySelector("#actions .start").onclick = function() {
-    myDropzone.enqueueFiles(myDropzone.getFilesWithStatus(Dropzone.ADDED))
-  }
-  document.querySelector("#actions .cancel").onclick = function() {
-    myDropzone.removeAllFiles(true)
-  }
-  // DropzoneJS Demo Code End
-
+}
 </script>
 </body>
 </html>
-<?php }?>

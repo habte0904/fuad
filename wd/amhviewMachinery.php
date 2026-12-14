@@ -259,7 +259,8 @@ else {
                      $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
                      $ns=mysqli_fetch_array($st);
                      $woredas= $ns['woreda_id'];
-                     $query=mysqli_query($con,"select * from machinery where users_id='$uid'  order by id DESC");
+                     $w_cond = (!empty($woredas) && $woredas > 0) ? "(woreda_id='$woredas' OR users_id='$uid')" : "users_id='$uid'";
+                     $query=mysqli_query($con,"select * from machinery where $w_cond order by id DESC");
                       $nm=0;
                       while($row=mysqli_fetch_array($query))
                       {

@@ -13,14 +13,28 @@ if (empty($_SESSION['wadmin'])) {
     header('location:../index.php');
     exit;
 }
-// ─── Permission Check ────────────────────────────────────────────────────────
+// ─── Permission & User Woreda Check ──────────────────────────────────────────
 $can_edit = false;
 $can_delete = false;
-$u_status = '';
+$u_status     = '';
+$u_woreda_id  = 0;
+$u_wp_check   = '';
+$u_workplace  = '';
+$u_woredaname = '';
+
 if (!empty($uid)) {
-    $u_res = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_res = mysqli_query($con, "
+        SELECT u.userStatus, u.woreda_id, u.wp_check, u.workplace, w.woredaname 
+        FROM users u 
+        LEFT JOIN woreda w ON w.id = u.woreda_id 
+        WHERE u.id = '$uid' LIMIT 1
+    ");
     if ($u_res && $u_row = mysqli_fetch_assoc($u_res)) {
-        $u_status = $u_row['userStatus'] ?? '';
+        $u_status     = $u_row['userStatus'] ?? '';
+        $u_woreda_id  = (int)($u_row['woreda_id'] ?? 0);
+        $u_wp_check   = strtolower(trim($u_row['wp_check'] ?? ''));
+        $u_workplace  = $u_row['workplace'] ?? '';
+        $u_woredaname = $u_row['woredaname'] ?? '';
     }
     if ($u_status === 'admin') {
         $can_edit = true;
@@ -41,8 +55,8 @@ if (isset($_GET['del']) && !empty($_GET['del'])) {
         exit;
     }
     $del_id = intval($_GET['del']);
-    $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
-    $del_q = mysqli_query($con, "DELETE FROM l_chickendb WHERE id = '$del_id' $owner_check");
+    $owner_check = ($u_woreda_id > 0) ? " AND (t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')" : (($u_status === 'admin') ? "" : " AND t.users_id = '$uid'");
+    $del_q = mysqli_query($con, "DELETE t FROM l_chickendb t JOIN users u ON t.users_id = u.id WHERE t.id = '$del_id' $owner_check");
     if ($del_q && mysqli_affected_rows($con) > 0) {
         header("Location: L_viewchickeninfo3.php?del_ok=1&dmsg=" . urlencode("Poultry record deleted successfully."));
     } else {
@@ -82,7 +96,7 @@ if (isset($_POST['update_chicken'])) {
         $member_clause = ", member_id='$inst_val', registered_status='INS'";
     }
 
-    $owner_check = ($u_status === 'admin') ? "" : " AND users_id = '$uid'";
+    $owner_check = ($u_woreda_id > 0) ? " AND (woreda_id = '$u_woreda_id')" : (($u_status === 'admin') ? "" : " AND users_id = '$uid'");
     $up_sql = "UPDATE l_chickendb SET 
         chicken_type            = '$chicken_type',
         structure               = '$structure',
@@ -134,20 +148,26 @@ if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 
 $page           = max(1, (int)($_GET['page'] ?? 1));
 $search         = trim($_GET['search'] ?? '');
-$filter_subcity = trim($_GET['subcity'] ?? '');
 $filter_struct  = trim($_GET['structure'] ?? '');
+$filter_breed   = trim($_GET['breed'] ?? '');
 
-// Build WHERE clause
+// Build WHERE clause: ALWAYS enforce woreda filter for woreda users
 $where_parts = ["t.chicken_type = '$idq'"];
-
-if (!empty($filter_subcity) && $filter_subcity !== 'All') {
-    $subcity_esc = mysqli_real_escape_string($con, $filter_subcity);
-    $where_parts[] = "u.workplace = '$subcity_esc'";
+if ($u_woreda_id > 0) {
+    // User belongs to a specific woreda: view ONLY their woreda's data
+    $where_parts[] = "(t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')";
+} else {
+    $where_parts[] = "t.users_id = '$uid'";
 }
 
 if (!empty($filter_struct) && $filter_struct !== 'All') {
     $struct_esc = mysqli_real_escape_string($con, $filter_struct);
     $where_parts[] = "t.structure = '$struct_esc'";
+}
+
+if (!empty($filter_breed) && $filter_breed !== 'All') {
+    $breed_esc = mysqli_real_escape_string($con, $filter_breed);
+    $where_parts[] = "t.type_breed = '$breed_esc'";
 }
 
 $where_sql = 'WHERE ' . implode(' AND ', $where_parts);
@@ -282,11 +302,18 @@ $stats_q = mysqli_query($con, "
 ");
 $stats = mysqli_fetch_assoc($stats_q) ?: ['total' => 0, 'total_eggs' => 0];
 
-// Subcities list for filter
-$subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY subcityname");
-$subcities = [];
-while ($r = mysqli_fetch_assoc($subcities_q)) {
-    $subcities[] = $r;
+// Breeds list for filter (within current woreda)
+$filter_base = ($u_woreda_id > 0) ? "WHERE (t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')" : "WHERE t.users_id = '$uid'";
+$breeds_q = mysqli_query($con, "
+    SELECT DISTINCT t.type_breed 
+    FROM l_chickendb t 
+    JOIN users u ON t.users_id = u.id 
+    $filter_base AND t.chicken_type = '$idq' AND t.type_breed IS NOT NULL AND t.type_breed != '' 
+    ORDER BY t.type_breed
+");
+$chicken_breeds = [];
+while ($br = mysqli_fetch_assoc($breeds_q)) {
+    $chicken_breeds[] = $br['type_breed'];
 }
 ?>
 <!DOCTYPE html>
@@ -576,22 +603,20 @@ while ($r = mysqli_fetch_assoc($subcities_q)) {
           </div>
 
           <!-- Toolbar: Search + Multi-Filters -->
-          <form method="GET" action="L_viewchickeninfo1.php" id="filterForm">
+          <form method="GET" action="L_viewchickeninfo3.php" id="filterForm">
             <div class="toolbar">
               <div class="search-wrap">
                 <i class="fas fa-search"></i>
                 <input type="text" name="search" id="searchInput" placeholder="Search beneficiary, breed…" value="<?= htmlspecialchars($search) ?>">
               </div>
 
-              <!-- Subcity Filter -->
-              <select name="subcity" onchange="document.getElementById('filterForm').submit()">
-                <option value="All">All Subcities</option>
-                <?php foreach ($subcities as $sb): ?>
-                  <option value="<?= $sb['id'] ?>" <?= $filter_subcity == $sb['id'] ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($sb['subcityname']) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
+              <!-- Subcity Filter REMOVED for woreda-level users -->
+              <!-- Woreda Tag Indicator -->
+              <?php if (!empty($u_woredaname)): ?>
+                <span class="stat-chip" style="background:#008785; color:#fff; border-radius:8px; padding:6px 12px; font-size:13px;" title="Data scoped to this Woreda">
+                  <i class="fas fa-map-marker-alt mr-1"></i>Woreda <?= htmlspecialchars($u_woredaname) ?>
+                </span>
+              <?php endif; ?>
 
               <!-- Structure Filter -->
               <select name="structure" onchange="document.getElementById('filterForm').submit()">
@@ -600,6 +625,18 @@ while ($r = mysqli_fetch_assoc($subcities_q)) {
                 <option value="በማህበር" <?= $filter_struct === 'በማህበር' ? 'selected' : '' ?>>በማህበር</option>
                 <option value="በተቋም" <?= $filter_struct === 'በተቋም' ? 'selected' : '' ?>>በተቋም</option>
               </select>
+
+              <!-- Breed Filter -->
+              <?php if (!empty($chicken_breeds)): ?>
+                <select name="breed" onchange="document.getElementById('filterForm').submit()">
+                  <option value="All">All Breeds</option>
+                  <?php foreach ($chicken_breeds as $br): ?>
+                    <option value="<?= htmlspecialchars($br) ?>" <?= $filter_breed === $br ? 'selected' : '' ?>>
+                      <?= htmlspecialchars($br) ?>
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+              <?php endif; ?>
 
               <!-- Per Page -->
               <select name="per_page" onchange="document.getElementById('filterForm').submit()">
@@ -612,8 +649,8 @@ while ($r = mysqli_fetch_assoc($subcities_q)) {
                 <i class="fas fa-search"></i> Search
               </button>
 
-              <?php if (!empty($search) || ($filter_subcity !== '' && $filter_subcity !== 'All') || ($filter_struct !== '' && $filter_struct !== 'All')): ?>
-                <a href="L_viewchickeninfo1.php" class="btn-outline-brand">
+              <?php if (!empty($search) || ($filter_struct !== '' && $filter_struct !== 'All') || ($filter_breed !== '' && $filter_breed !== 'All')): ?>
+                <a href="L_viewchickeninfo3.php" class="btn-outline-brand">
                   <i class="fas fa-times"></i> Clear
                 </a>
               <?php endif; ?>

@@ -254,7 +254,8 @@ else {
                      $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
                      $ns=mysqli_fetch_array($st);
                      $woredas= $ns['woreda_id'];
-                     $query=mysqli_query($con,"select * from association_recieved_support where users_id='$uid'  order by id DESC");
+                     $w_filter = !empty($woredas) ? "(woreda_id='$woredas' OR users_id='$uid')" : "users_id='$uid'";
+                     $query=mysqli_query($con,"select * from association_recieved_support where $w_filter order by id DESC");
                       $nm=0;
                       while($row=mysqli_fetch_array($query))
                       {
@@ -311,7 +312,7 @@ else {
                     <td><?php echo htmlentities($row['amount_deposit']);?></td>
                     <td><?php echo htmlentities($row['repayment_loan']);?></td>
                     <td> 
-                      <a href="EditMachinery.php?cid=<?php echo htmlentities($row['id']);?>">
+                      <a href="EditExisting_association_have_received_support.php?cid=<?php echo htmlentities($row['id']);?>">
                       <button type="button" class="btn btn-warning">
                       <i class="fas fa-edit"></i>
                     </button></a> 

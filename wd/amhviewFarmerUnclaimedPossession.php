@@ -289,7 +289,17 @@ else {
                      $year=0;
                      $month=0;
                      $day =0;
-                     $query=mysqli_query($con,"select * from farmer_unclaimed_possession where users_id='$uid'");
+                     $st = mysqli_query($con,"SELECT * FROM users WHERE id='$uid'");
+                     $ns = mysqli_fetch_array($st);
+                     $woredas = $ns['woreda_id'];
+                     $subcity = $ns['workplace'];
+                     $where_cond = "users_id='$uid'";
+                     if (!empty($woredas) && !empty($subcity)) {
+                         $where_cond = "(woreda_id='$woredas' OR users_id='$uid') AND subcity_id='$subcity'";
+                     } elseif (!empty($woredas)) {
+                         $where_cond = "woreda_id='$woredas'";
+                     }
+                     $query=mysqli_query($con,"select * from farmer_unclaimed_possession where $where_cond order by id DESC");
                       $nm=0;
                       while($row=mysqli_fetch_array($query))
                       {

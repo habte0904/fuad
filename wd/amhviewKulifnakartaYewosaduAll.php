@@ -235,7 +235,11 @@ else {
                      $year=0;
                      $month=0;
                      $day =0;
-                     $query=mysqli_query($con,"select * from kulifina_karita_yewesedu where users_id='$uid'");
+                     $st_u = mysqli_query($con, "SELECT woreda_id FROM users WHERE id='$uid' LIMIT 1");
+                     $ns_u = mysqli_fetch_array($st_u);
+                     $woredas = $ns_u['woreda_id'] ?? 0;
+                     $w_cond = ($woredas > 0) ? "(woreda_id='$woredas' OR users_id='$uid')" : "users_id='$uid'";
+                     $query=mysqli_query($con,"SELECT * FROM kulifina_karita_yewesedu WHERE $w_cond ORDER BY id DESC");
                       $nm=0;
                       while($row=mysqli_fetch_array($query))
                       {

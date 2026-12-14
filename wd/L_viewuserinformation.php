@@ -9,13 +9,27 @@ if (empty($_SESSION['wadmin'])) {
     exit;
 }
 
-// ─── Resolve the current user's status & LD permissions ──────────────────────
-$u_status = '';
-$perm_ld  = [];
+// ─── Resolve the current user's status, woreda & LD permissions ──────────────
+$u_status     = '';
+$u_woreda_id  = 0;
+$u_wp_check   = '';
+$u_workplace  = '';
+$u_woredaname = '';
+$perm_ld      = [];
+
 if (!empty($uid)) {
-    $u_res = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_res = mysqli_query($con, "
+        SELECT u.userStatus, u.woreda_id, u.wp_check, u.workplace, w.woredaname 
+        FROM users u 
+        LEFT JOIN woreda w ON w.id = u.woreda_id 
+        WHERE u.id = '$uid' LIMIT 1
+    ");
     if ($u_res && $u_row = mysqli_fetch_assoc($u_res)) {
-        $u_status = $u_row['userStatus'] ?? '';
+        $u_status     = $u_row['userStatus'] ?? '';
+        $u_woreda_id  = (int)($u_row['woreda_id'] ?? 0);
+        $u_wp_check   = strtolower(trim($u_row['wp_check'] ?? ''));
+        $u_workplace  = $u_row['workplace'] ?? '';
+        $u_woredaname = $u_row['woredaname'] ?? '';
     }
     $p_res = mysqli_query($con, "SELECT * FROM permissions WHERE users_id = '$uid' LIMIT 1");
     if ($p_res && mysqli_num_rows($p_res) > 0) {
@@ -89,22 +103,24 @@ if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 
 $page           = max(1, (int)($_GET['page'] ?? 1));
 $search         = trim($_GET['search'] ?? '');
-$filter_subcity = trim($_GET['subcity'] ?? '');
 $filter_gender  = trim($_GET['gender'] ?? '');
 $filter_work    = trim($_GET['work_type'] ?? '');
 $filter_year    = trim($_GET['reg_year'] ?? '');
+$filter_block   = trim($_GET['block'] ?? '');
 
-// Build WHERE clause
-$where_parts = ["t.users_id = '$uid'"];
+// Build WHERE clause: ALWAYS enforce woreda filter for woreda users
+$where_parts = [];
+if ($u_woreda_id > 0) {
+    // User belongs to a specific woreda: view ONLY their woreda's data
+    $where_parts[] = "(t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')";
+} else {
+    // Fallback if not configured with woreda_id
+    $where_parts[] = "t.users_id = '$uid'";
+}
 
 if (!empty($search)) {
     $search_escaped = mysqli_real_escape_string($con, $search);
     $where_parts[] = "(t.fullname LIKE '%$search_escaped%' OR t.reg_code_no LIKE '%$search_escaped%' OR t.phone LIKE '%$search_escaped%' OR t.blocks LIKE '%$search_escaped%' OR t.work_type LIKE '%$search_escaped%')";
-}
-
-if (!empty($filter_subcity) && $filter_subcity !== 'All') {
-    $subcity_esc = mysqli_real_escape_string($con, $filter_subcity);
-    $where_parts[] = "t.subcity_id = '$subcity_esc'";
 }
 
 if (!empty($filter_gender) && $filter_gender !== 'All') {
@@ -117,15 +133,27 @@ if (!empty($filter_work) && $filter_work !== 'All') {
     $where_parts[] = "t.work_type = '$work_esc'";
 }
 
+if (!empty($filter_year) && $filter_year !== 'All') {
+    $year_esc = mysqli_real_escape_string($con, $filter_year);
+    $where_parts[] = "t.reg_year = '$year_esc'";
+}
+
+if (!empty($filter_block) && $filter_block !== 'All') {
+    $block_esc = mysqli_real_escape_string($con, $filter_block);
+    $where_parts[] = "t.blocks = '$block_esc'";
+}
+
 $where_sql = !empty($where_parts) ? 'WHERE ' . implode(' AND ', $where_parts) : '';
 
 // ─── Instant CSV Export ─────────────────────────────────────────────────────
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     $export_query = mysqli_query($con, "
-        SELECT t.id, s.subcityname, w.woredaname, t.reg_code_no, t.fullname, t.blocks, t.gender, t.birth_date, t.phone, t.work_type
+        SELECT t.id, s.subcityname, COALESCE(w.woredaname, w2.woredaname) as woredaname, t.reg_code_no, t.fullname, t.blocks, t.gender, t.birth_date, t.phone, t.work_type, t.reg_year
         FROM l_userinformation t
+        LEFT JOIN users u ON u.id = t.users_id
         LEFT JOIN subcity s ON s.id = t.subcity_id
         LEFT JOIN woreda w ON w.id = t.woreda_id
+        LEFT JOIN woreda w2 ON w2.id = u.woreda_id
         $where_sql
         ORDER BY t.id DESC
     ");
@@ -162,7 +190,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
 }
 
 // ─── Total Count & Pagination ───────────────────────────────────────────────
-$count_result = mysqli_query($con, "SELECT COUNT(*) FROM l_userinformation t $where_sql");
+$count_result = mysqli_query($con, "
+    SELECT COUNT(*) 
+    FROM l_userinformation t 
+    LEFT JOIN users u ON u.id = t.users_id 
+    $where_sql
+");
 $total_rows   = (int)mysqli_fetch_row($count_result)[0];
 $total_pages  = max(1, ceil($total_rows / $per_page));
 $page         = min($page, $total_pages);
@@ -171,10 +204,12 @@ $offset       = ($page - 1) * $per_page;
 // ─── Fetch Records with Subcity and Woreda ──────────────────────────────────
 $records = [];
 $q = mysqli_query($con, "
-    SELECT t.*, s.subcityname, w.woredaname
+    SELECT t.*, s.subcityname, COALESCE(w.woredaname, w2.woredaname) as woredaname
     FROM l_userinformation t
+    LEFT JOIN users u ON u.id = t.users_id
     LEFT JOIN subcity s ON s.id = t.subcity_id
     LEFT JOIN woreda w ON w.id = t.woreda_id
+    LEFT JOIN woreda w2 ON w2.id = u.woreda_id
     $where_sql
     ORDER BY t.id DESC
     LIMIT $per_page OFFSET $offset
@@ -189,25 +224,54 @@ if ($q) {
 $stats_q = mysqli_query($con, "
     SELECT 
         COUNT(*) as total,
-        SUM(CASE WHEN gender='male' OR gender='Male' THEN 1 ELSE 0 END) as males,
-        SUM(CASE WHEN gender='female' OR gender='Female' THEN 1 ELSE 0 END) as females
+        SUM(CASE WHEN t.gender='male' OR t.gender='Male' THEN 1 ELSE 0 END) as males,
+        SUM(CASE WHEN t.gender='female' OR t.gender='Female' THEN 1 ELSE 0 END) as females
     FROM l_userinformation t
+    LEFT JOIN users u ON u.id = t.users_id
     $where_sql
 ");
 $stats = mysqli_fetch_assoc($stats_q) ?: ['total' => 0, 'males' => 0, 'females' => 0];
 
-// Subcities list for filter
-$subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY subcityname");
-$subcities = [];
-while ($r = mysqli_fetch_assoc($subcities_q)) {
-    $subcities[] = $r;
-}
+// Woreda base condition for dropdown filter items
+$filter_base = ($u_woreda_id > 0) ? "WHERE (t.woreda_id = '$u_woreda_id' OR u.woreda_id = '$u_woreda_id')" : "WHERE t.users_id = '$uid'";
 
-// Work types for filter
-$works_q = mysqli_query($con, "SELECT DISTINCT work_type FROM l_userinformation WHERE work_type IS NOT NULL AND work_type != '' ORDER BY work_type LIMIT 50");
+// Work types for filter (within current woreda)
+$works_q = mysqli_query($con, "
+    SELECT DISTINCT t.work_type 
+    FROM l_userinformation t 
+    LEFT JOIN users u ON u.id = t.users_id 
+    $filter_base AND t.work_type IS NOT NULL AND t.work_type != '' 
+    ORDER BY t.work_type LIMIT 50
+");
 $work_types = [];
 while ($w = mysqli_fetch_assoc($works_q)) {
     $work_types[] = $w['work_type'];
+}
+
+// Reg years for filter (within current woreda)
+$years_q = mysqli_query($con, "
+    SELECT DISTINCT t.reg_year 
+    FROM l_userinformation t 
+    LEFT JOIN users u ON u.id = t.users_id 
+    $filter_base AND t.reg_year IS NOT NULL AND t.reg_year != '' 
+    ORDER BY t.reg_year DESC LIMIT 30
+");
+$reg_years = [];
+while ($yr = mysqli_fetch_assoc($years_q)) {
+    $reg_years[] = $yr['reg_year'];
+}
+
+// Blocks for filter (within current woreda)
+$blocks_q = mysqli_query($con, "
+    SELECT DISTINCT t.blocks 
+    FROM l_userinformation t 
+    LEFT JOIN users u ON u.id = t.users_id 
+    $filter_base AND t.blocks IS NOT NULL AND t.blocks != '' 
+    ORDER BY t.blocks ASC LIMIT 50
+");
+$blocks_list = [];
+while ($bl = mysqli_fetch_assoc($blocks_q)) {
+    $blocks_list[] = $bl['blocks'];
 }
 ?>
 <!DOCTYPE html>
@@ -526,15 +590,12 @@ while ($w = mysqli_fetch_assoc($works_q)) {
                 <input type="text" name="search" id="searchInput" placeholder="Search name, code, phone, block…" value="<?= htmlspecialchars($search) ?>">
               </div>
 
-              <!-- Subcity Filter -->
-              <select name="subcity" onchange="document.getElementById('filterForm').submit()">
-                <option value="All">All Subcities</option>
-                <?php foreach ($subcities as $sb): ?>
-                  <option value="<?= $sb['id'] ?>" <?= $filter_subcity == $sb['id'] ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($sb['subcityname']) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
+              <!-- Woreda Tag Indicator -->
+              <?php if (!empty($u_woredaname)): ?>
+                <span class="stat-chip" style="background:#008785; color:#fff; border-radius:8px; padding:6px 12px; font-size:13px;" title="Data scoped to this Woreda">
+                  <i class="fas fa-map-marker-alt mr-1"></i>Woreda <?= htmlspecialchars($u_woredaname) ?>
+                </span>
+              <?php endif; ?>
 
               <!-- Gender Filter -->
               <select name="gender" onchange="document.getElementById('filterForm').submit()">
@@ -550,6 +611,18 @@ while ($w = mysqli_fetch_assoc($works_q)) {
                   <?php foreach ($work_types as $wt): ?>
                     <option value="<?= htmlspecialchars($wt) ?>" <?= $filter_work === $wt ? 'selected' : '' ?>>
                       <?= htmlspecialchars($wt) ?>
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+              <?php endif; ?>
+
+              <!-- Block Filter -->
+              <?php if (!empty($blocks_list)): ?>
+                <select name="block" onchange="document.getElementById('filterForm').submit()">
+                  <option value="All">All Blocks</option>
+                  <?php foreach ($blocks_list as $blk): ?>
+                    <option value="<?= htmlspecialchars($blk) ?>" <?= $filter_block === $blk ? 'selected' : '' ?>>
+                      Block <?= htmlspecialchars($blk) ?>
                     </option>
                   <?php endforeach; ?>
                 </select>
@@ -578,7 +651,7 @@ while ($w = mysqli_fetch_assoc($works_q)) {
                 <i class="fas fa-search"></i> Search
               </button>
 
-              <?php if (!empty($search) || ($filter_subcity !== '' && $filter_subcity !== 'All') || ($filter_gender !== '' && $filter_gender !== 'All') || ($filter_work !== '' && $filter_work !== 'All') || ($filter_year !== '' && $filter_year !== 'All')): ?>
+              <?php if (!empty($search) || ($filter_gender !== '' && $filter_gender !== 'All') || ($filter_work !== '' && $filter_work !== 'All') || ($filter_year !== '' && $filter_year !== 'All') || ($filter_block !== '' && $filter_block !== 'All')): ?>
                 <a href="L_viewuserinformation.php" class="btn-outline-brand">
                   <i class="fas fa-times"></i> Clear
                 </a>

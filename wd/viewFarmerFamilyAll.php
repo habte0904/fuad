@@ -9,9 +9,71 @@ $uid = $_SESSION['id'] ?? '';
 $can_edit   = false;
 $can_delete = false;
 if (!empty($uid)) {
-    $u_res   = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
-    $u_row   = mysqli_fetch_assoc($u_res);
+    $u_res   = mysqli_query($con, "
+        SELECT u.userStatus, u.woreda_id, u.workplace, w.woredaname, s.subcityname 
+        FROM users u 
+        LEFT JOIN woreda w ON w.id = u.woreda_id 
+        LEFT JOIN subcity s ON s.id = u.workplace 
+        WHERE u.id = '$uid' LIMIT 1
+    ");
+    $u_row   = $u_res ? mysqli_fetch_assoc($u_res) : [];
     $u_status = $u_row['userStatus'] ?? '';
+    
+    $user_subcity_id   = 0;
+    $user_subcity_name = $u_row['subcityname'] ?? '';
+    $user_woreda_id    = (int)($u_row['woreda_id'] ?? 0);
+    $user_woredaname   = $u_row['woredaname'] ?? '';
+
+    $wp = trim($u_row['workplace'] ?? '');
+    if (!empty($wp)) {
+        if (is_numeric($wp)) {
+            $user_subcity_id = (int)$wp;
+            if (empty($user_subcity_name)) {
+                $sc_res = mysqli_query($con, "SELECT subcityname FROM subcity WHERE id = '$user_subcity_id' LIMIT 1");
+                if ($sc_res && $sc_row = mysqli_fetch_assoc($sc_res)) $user_subcity_name = $sc_row['subcityname'];
+            }
+        } else {
+            $wp_esc = mysqli_real_escape_string($con, $wp);
+            $sc_res = mysqli_query($con, "SELECT id, subcityname FROM subcity WHERE subcityname = '$wp_esc' LIMIT 1");
+            if ($sc_res && $sc_row = mysqli_fetch_assoc($sc_res)) {
+                $user_subcity_id = (int)$sc_row['id'];
+                $user_subcity_name = $sc_row['subcityname'];
+            } else {
+                $user_subcity_name = $wp;
+            }
+        }
+    }
+
+    // Fallback: If user_subcity_id is still 0, look up from woreda table
+    if ($user_subcity_id <= 0 && $user_woreda_id > 0) {
+        $wd_sc_q = mysqli_query($con, "SELECT * FROM woreda WHERE id = '$user_woreda_id' LIMIT 1");
+        if ($wd_sc_q && $wd_sc_row = mysqli_fetch_assoc($wd_sc_q)) {
+            if (empty($user_woredaname)) $user_woredaname = $wd_sc_row['woredaname'] ?? '';
+            $sc_id_val = (int)($wd_sc_row['sc_id'] ?? ($wd_sc_row['subcity_id'] ?? 0));
+            if ($sc_id_val > 0) {
+                $user_subcity_id = $sc_id_val;
+                $sc_res = mysqli_query($con, "SELECT subcityname FROM subcity WHERE id = '$user_subcity_id' LIMIT 1");
+                if ($sc_res && $sc_row = mysqli_fetch_assoc($sc_res)) $user_subcity_name = $sc_row['subcityname'];
+            }
+        }
+    }
+
+    // Fallback: If user_subcity_id is still 0, check records created by user
+    if ($user_subcity_id <= 0 && !empty($uid)) {
+        $f_q = mysqli_query($con, "SELECT subcity_id, woreda_id FROM farmerfamilydb WHERE users_id = '$uid' AND subcity_id > 0 LIMIT 1");
+        if ($f_q && $f_row = mysqli_fetch_assoc($f_q)) {
+            $user_subcity_id = (int)$f_row['subcity_id'];
+            if ($user_woreda_id <= 0) $user_woreda_id = (int)$f_row['woreda_id'];
+            $sc_res = mysqli_query($con, "SELECT subcityname FROM subcity WHERE id = '$user_subcity_id' LIMIT 1");
+            if ($sc_res && $sc_row = mysqli_fetch_assoc($sc_res)) $user_subcity_name = $sc_row['subcityname'];
+        }
+    }
+
+    if ($user_woreda_id > 0 && empty($user_woredaname)) {
+        $wd_q = mysqli_query($con, "SELECT woredaname FROM woreda WHERE id = '$user_woreda_id' LIMIT 1");
+        if ($wd_q && $wd_r = mysqli_fetch_assoc($wd_q)) $user_woredaname = $wd_r['woredaname'];
+    }
+
     if ($u_status === 'admin') {
         $can_edit   = true;
         $can_delete = true;
@@ -38,6 +100,7 @@ if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 $page           = max(1, (int)($_GET['page'] ?? 1));
 $search         = trim($_GET['search'] ?? '');
 $filter_subcity = trim($_GET['subcity'] ?? '');
+$filter_woreda  = trim($_GET['woreda'] ?? '');
 $filter_gender  = trim($_GET['gender'] ?? '');
 $filter_able    = trim($_GET['able_to_work'] ?? '');
 $filter_disab   = trim($_GET['disability'] ?? '');
@@ -53,6 +116,11 @@ if (!empty($search)) {
 if (!empty($filter_subcity) && $filter_subcity !== 'All') {
     $subcity_esc = mysqli_real_escape_string($con, $filter_subcity);
     $where_parts[] = "f.subcity_id = '$subcity_esc'";
+}
+
+if (!empty($filter_woreda) && $filter_woreda !== 'All') {
+    $woreda_esc = mysqli_real_escape_string($con, $filter_woreda);
+    $where_parts[] = "f.woreda_id = '$woreda_esc'";
 }
 
 if (!empty($filter_gender) && $filter_gender !== 'All') {
@@ -155,11 +223,37 @@ $stats_q = mysqli_query($con, "
 ");
 $stats = mysqli_fetch_assoc($stats_q) ?: ['total' => 0, 'males' => 0, 'females' => 0, 'able_count' => 0, 'disabled_count' => 0];
 
-// Subcities list for filter
-$subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY subcityname");
+// Subcities list for filter: ONLY his subcity (don't show another subcity)
 $subcities = [];
-while ($r = mysqli_fetch_assoc($subcities_q)) {
-    $subcities[] = $r;
+if ($user_subcity_id > 0) {
+    $subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity WHERE id = '$user_subcity_id'");
+    if ($subcities_q && $r = mysqli_fetch_assoc($subcities_q)) {
+        $subcities[] = $r;
+    }
+} elseif ($u_status === 'admin') {
+    $subcities_q = mysqli_query($con, "SELECT id, subcityname FROM subcity ORDER BY subcityname");
+    while ($r = mysqli_fetch_assoc($subcities_q)) {
+        $subcities[] = $r;
+    }
+}
+
+// Woredas list for filter: ONLY his woreda
+$woredas_list = [];
+if ($user_woreda_id > 0) {
+    $woredas_q = mysqli_query($con, "SELECT id, woredaname FROM woreda WHERE id = '$user_woreda_id'");
+    if ($woredas_q && $r = mysqli_fetch_assoc($woredas_q)) {
+        $woredas_list[] = $r;
+    }
+} elseif ($user_subcity_id > 0) {
+    $woredas_q = mysqli_query($con, "SELECT id, woredaname FROM woreda WHERE sc_id = '$user_subcity_id' ORDER BY woredaname");
+    while ($r = mysqli_fetch_assoc($woredas_q)) {
+        $woredas_list[] = $r;
+    }
+} elseif ($u_status === 'admin') {
+    $woredas_q = mysqli_query($con, "SELECT id, woredaname FROM woreda ORDER BY woredaname");
+    while ($r = mysqli_fetch_assoc($woredas_q)) {
+        $woredas_list[] = $r;
+    }
 }
 
 /* DFR_DEL_GUARDED */
@@ -389,15 +483,33 @@ $eid = intval($_POST["dfr_id"]);
                 <input type="text" name="search" id="searchInput" placeholder="Search name, code, relation, work…" value="<?= htmlspecialchars($search) ?>">
               </div>
 
-              <!-- Subcity Filter -->
-              <select name="subcity" onchange="document.getElementById('filterForm').submit()">
-                <option value="All">All Subcities</option>
-                <?php foreach ($subcities as $sb): ?>
-                  <option value="<?= $sb['id'] ?>" <?= $filter_subcity == $sb['id'] ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($sb['subcityname']) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
+              <!-- Subcity Filter (Only his subcity) -->
+              <?php if (!empty($subcities)): ?>
+                <select name="subcity" onchange="document.getElementById('filterForm').submit()">
+                  <?php if ($u_status === 'admin' && empty($user_subcity_id)): ?>
+                    <option value="All">All Subcities</option>
+                  <?php endif; ?>
+                  <?php foreach ($subcities as $sb): ?>
+                    <option value="<?= $sb['id'] ?>" <?= ($filter_subcity == $sb['id'] || (empty($filter_subcity) && count($subcities) === 1)) ? 'selected' : '' ?>>
+                      <?= htmlspecialchars($sb['subcityname']) ?>
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+              <?php endif; ?>
+
+              <!-- Woreda Filter (Only his woreda) -->
+              <?php if (!empty($woredas_list)): ?>
+                <select name="woreda" onchange="document.getElementById('filterForm').submit()">
+                  <?php if ($u_status === 'admin' && empty($user_woreda_id)): ?>
+                    <option value="All">All Woredas</option>
+                  <?php endif; ?>
+                  <?php foreach ($woredas_list as $wd_item): ?>
+                    <option value="<?= $wd_item['id'] ?>" <?= ($filter_woreda == $wd_item['id'] || (empty($filter_woreda) && count($woredas_list) === 1)) ? 'selected' : '' ?>>
+                      Woreda <?= htmlspecialchars($wd_item['woredaname']) ?>
+                    </option>
+                  <?php endforeach; ?>
+                </select>
+              <?php endif; ?>
 
               <!-- Gender Filter -->
               <select name="gender" onchange="document.getElementById('filterForm').submit()">
@@ -431,7 +543,7 @@ $eid = intval($_POST["dfr_id"]);
                 <i class="fas fa-search"></i> Search
               </button>
 
-              <?php if (!empty($search) || ($filter_subcity !== '' && $filter_subcity !== 'All') || ($filter_gender !== '' && $filter_gender !== 'All') || ($filter_able !== '' && $filter_able !== 'All') || ($filter_disab !== '' && $filter_disab !== 'All')): ?>
+              <?php if (!empty($search) || ($filter_subcity !== '' && $filter_subcity !== 'All') || ($filter_woreda !== '' && $filter_woreda !== 'All') || ($filter_gender !== '' && $filter_gender !== 'All') || ($filter_able !== '' && $filter_able !== 'All') || ($filter_disab !== '' && $filter_disab !== 'All')): ?>
                 <a href="viewFarmerFamilyAll.php" class="btn-outline-brand">
                   <i class="fas fa-times"></i> Clear
                 </a>

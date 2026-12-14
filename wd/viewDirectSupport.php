@@ -29,23 +29,87 @@ if (empty($_SESSION['wadmin'])) { header('location:../index.php'); exit; }
 $per_page = in_array((int)($_GET['per_page']??25),[10,25,50,100])?(int)($_GET['per_page']??25):25;
 $page = max(1,(int)($_GET['page']??1));
 $search = trim($_GET['search']??'');
-$st = mysqli_query($con,"SELECT woreda_id FROM users WHERE id='$uid' LIMIT 1");
-$ns = mysqli_fetch_assoc($st); $woredas = $ns['woreda_id']??0;
-// Use JOINs to avoid N+1 queries, only show live non-replaced farmers
-$where_parts = ["ds.users_id='$uid'","ds.woreda_id='$woredas'","COALESCE(f.replace_id,0)=0","COALESCE(f.farmerStatus,'live')='live'"];
-if(!empty($search)){$se=mysqli_real_escape_string($con,$search);$where_parts[]="(ds.code LIKE '%$se%' OR COALESCE(f.fullname,ff.fullname) LIKE '%$se%' OR ds.registered_status LIKE '%$se%')";}
-$where_sql = 'WHERE '.implode(' AND ',$where_parts);
-if(isset($_GET['export'])&&$_GET['export']==='csv'){
-  $eq=mysqli_query($con,"SELECT ds.*,COALESCE(f.fullname,ff.fullname) AS farmer_name,COALESCE(f.gender,ff.gender) AS farmer_gender FROM direct_support ds LEFT JOIN farmersdb f ON ds.registered_status='አርሶ አደር' AND f.id=ds.farmer_id LEFT JOIN farmerfamilydb ff ON ds.registered_status='የአርሶ አደር ልጅ' AND ff.id=ds.farmer_id $where_sql ORDER BY ds.id DESC");
-  header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename=direct_support_'.date('Y-m-d_His').'.csv');
-  $o=fopen('php://output','w');fprintf($o,chr(0xEF).chr(0xBB).chr(0xBF));fputcsv($o,['#','Code','Status','Farmer Name','Gender','Family Below 18','Family Above 18','Total Family','Basic Consumption','Accommodation','Cumulative/Month','Total Months','Total Support','Account No']);
-  $n=0;while($r=mysqli_fetch_assoc($eq)){$n++;fputcsv($o,[$n,$r['code']??'',$r['registered_status']??'',$r['farmer_name']??'',$r['farmer_gender']??'',$r['family_age_below18']??'',$r['family_age_above18']??'',$r['total_family']??'',$r['basic_consumption_pm']??'',$r['accommodation_pm']??'',$r['cumulative_pm']??'',$r['total_month_support']??'',$r['cumulative_support']??'',$r['account_number']??'']);}fclose($o);exit;
+
+// Helper: fetch farmer details + family counts (mirrors ho/ reference exactly)
+function getDSFarmer($con, $row) {
+    $fid    = $row['farmer_id'];
+    $status = $row['registered_status'];
+    $fullname = ''; $gender = '';
+    if ($status === 'አርሶ አደር') {
+        $w = mysqli_fetch_assoc(mysqli_query($con, "SELECT fullname, gender FROM farmersdb WHERE id='$fid'"));
+        $fullname = $w['fullname'] ?? ''; $gender = $w['gender'] ?? '';
+    } elseif ($status === 'የአርሶ አደር ልጅ') {
+        $w = mysqli_fetch_assoc(mysqli_query($con, "SELECT fullname, gender FROM farmerfamilydb WHERE id='$fid'"));
+        $fullname = $w['fullname'] ?? ''; $gender = $w['gender'] ?? '';
+    }
+    $bAge = 0; $gAge = 0;
+    $fq = mysqli_query($con, "SELECT birth_date, able_to_work FROM farmerfamilydb WHERE farmers_id='$fid'");
+    while ($fr = mysqli_fetch_assoc($fq)) {
+        $years = (int)date('Y') - (int)date('Y', strtotime($fr['birth_date']));
+        if ($years < 18) { $bAge++; }
+        elseif ($years >= 18 && $fr['able_to_work'] === 'unable to work') { $gAge++; }
+    }
+    return [
+        'fullname'    => $fullname ?: "ID: $fid",
+        'gender'      => $gender   ?: '-',
+        'bAge'        => $bAge,
+        'gAge'        => $gAge,
+        'totalFamily' => $bAge + $gAge,
+    ];
 }
-$count_result=mysqli_query($con,"SELECT COUNT(*) FROM direct_support ds LEFT JOIN farmersdb f ON ds.registered_status='አርሶ አደር' AND f.id=ds.farmer_id LEFT JOIN farmerfamilydb ff ON ds.registered_status='የአርሶ አደር ልጅ' AND ff.id=ds.farmer_id $where_sql");
-$total_rows=(int)mysqli_fetch_row($count_result)[0];$total_pages=max(1,ceil($total_rows/$per_page));$page=min($page,$total_pages);$offset=($page-1)*$per_page;
-$records=[];$q=mysqli_query($con,"SELECT ds.*,COALESCE(f.fullname,ff.fullname) AS farmer_name,COALESCE(f.gender,ff.gender) AS farmer_gender FROM direct_support ds LEFT JOIN farmersdb f ON ds.registered_status='አርሶ አደር' AND f.id=ds.farmer_id LEFT JOIN farmerfamilydb ff ON ds.registered_status='የአርሶ አደር ልጅ' AND ff.id=ds.farmer_id $where_sql ORDER BY ds.id DESC LIMIT $per_page OFFSET $offset");
-if($q)while($r=mysqli_fetch_assoc($q))$records[]=$r;
-$page_title='Direct Support';$page_subtitle='DFR Management &bull; Direct Support Registry';
+
+// Woreda-scoped filter
+$uw_res2 = mysqli_query($con,"SELECT userStatus, woreda_id FROM users WHERE id='$uid' LIMIT 1");
+$uw_row2 = mysqli_fetch_assoc($uw_res2);
+$woredas = (int)($uw_row2['woreda_id'] ?? 0);
+if ($woredas > 0) $where_parts = ["(ds.woreda_id='$woredas' OR ds.users_id='$uid')"];
+else              $where_parts = ["ds.users_id='$uid'"];
+if (!empty($search)) {
+    $se = mysqli_real_escape_string($con, $search);
+    $where_parts[] = "(ds.code LIKE '%$se%' OR ds.registered_status LIKE '%$se%' OR w.woredaname LIKE '%$se%' OR s.subcityname LIKE '%$se%')";
+}
+$where_sql = 'WHERE ' . implode(' AND ', $where_parts);
+
+// Joins
+$from_sql = "FROM direct_support ds
+    LEFT JOIN subcity s ON ds.subcity_id = s.id
+    LEFT JOIN woreda w  ON ds.woreda_id  = w.id";
+
+// CSV export
+if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+    $eq = mysqli_query($con, "SELECT ds.*, s.subcityname, w.woredaname $from_sql $where_sql ORDER BY ds.id DESC");
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename=direct_support_' . date('Y-m-d_His') . '.csv');
+    $o = fopen('php://output', 'w');
+    fprintf($o, chr(0xEF).chr(0xBB).chr(0xBF));
+    fputcsv($o, ['#','Code','Subcity','Woreda','Status','Farmer Name','Gender','Age < 18','Age >= 18 (Disabled)','Total Family','Basic Consumption','Accommodation','Cumulative/Month','Total Months','Cumulative Support','Account No']);
+    $n = 0;
+    while ($r = mysqli_fetch_assoc($eq)) {
+        $n++;
+        $m   = getDSFarmer($con, $r);
+        $ba  = (float)($r['basic_consumption'] ?? 0);
+        $amc = (float)($r['accommodation']     ?? 0);
+        $tot = (float)($r['total_month']        ?? 0);
+        $sum = $ba + $amc;
+        fputcsv($o, [$n, $r['code']??'', $r['subcityname']??'', $r['woredaname']??'', $r['registered_status']??'', $m['fullname'], $m['gender'], $m['bAge'], $m['gAge'], $m['totalFamily'], $ba, $amc, $sum, $tot, $sum*$tot, $r['account_no']??'']);
+    }
+    fclose($o); exit;
+}
+
+// Count (no farmer JOINs needed — only subcity/woreda for search)
+$count_result = mysqli_query($con, "SELECT COUNT(*) $from_sql $where_sql");
+$total_rows   = (int)mysqli_fetch_row($count_result)[0];
+$total_pages  = max(1, ceil($total_rows / $per_page));
+$page         = min($page, $total_pages);
+$offset       = ($page - 1) * $per_page;
+
+// Fetch page rows
+$records = [];
+$q = mysqli_query($con, "SELECT ds.*, s.subcityname, w.woredaname $from_sql $where_sql ORDER BY ds.id DESC LIMIT $per_page OFFSET $offset");
+if ($q) while ($r = mysqli_fetch_assoc($q)) $records[] = $r;
+
+$page_title    = 'Direct Support';
+$page_subtitle = 'DFR Management &bull; Direct Support Registry';
 
 
 /* DFR_DEL_GUARDED */
@@ -210,23 +274,37 @@ $eid = intval($_POST["dfr_id"]);
           </form>
           <div class="table-wrap">
             <table class="modern">
-              <thead><tr><th>#</th><th>Code</th><th>Status</th><th>Farmer Name</th><th>Gender</th><th>Fam. &lt;18</th><th>Fam. &gt;18</th><th>Total Fam.</th><th>Monthly Support</th><th>Account No</th><th style="text-align:center;">Actions</th></tr></thead>
+              <thead><tr><th>#</th><th>Subcity</th><th>Woreda</th><th>Code</th><th>Status</th><th>Farmer Name</th><th>Gender</th><th>Age &lt;18</th><th>Age &ge;18 (Disabled)</th><th>Total Fam.</th><th>Basic Cons.</th><th>Accommod.</th><th>Cumul./Mo</th><th>Months</th><th>Cumul. Total</th><th>Account No</th><th style="text-align:center;">Actions</th></tr></thead>
               <tbody>
                 <?php if(empty($records)): ?>
-                  <tr><td colspan="11"><div class="no-results"><i class="fas fa-hand-holding-heart d-block"></i><p>No records found<?= !empty($search)?' for &ldquo;'.htmlspecialchars($search).'&rdquo;':'' ?></p></div></td></tr>
+                  <tr><td colspan="17"><div class="no-results"><i class="fas fa-hand-holding-heart d-block"></i><p>No records found<?= !empty($search)?' for &ldquo;'.htmlspecialchars($search).'&rdquo;':'' ?></p></div></td></tr>
                 <?php else: ?>
-                  <?php $rn=$offset; foreach($records as $row): $rn++; $gb=strtolower($row['farmer_gender']??'')==='female'?'badge-female':'badge-male'; ?>
+                  <?php $rn=$offset; foreach($records as $row): $rn++;
+                      $m   = getDSFarmer($con, $row);
+                      $ba  = (float)($row['basic_consumption'] ?? 0);
+                      $amc = (float)($row['accommodation']     ?? 0);
+                      $tot = (float)($row['total_month']        ?? 0);
+                      $sum = $ba + $amc;
+                      $cumtotal = $sum * $tot;
+                      $gb = strtolower($m['gender']) === 'female' ? 'badge-female' : 'badge-male';
+                  ?>
                     <tr>
                       <td class="text-muted" style="font-size:12px;"><?= $rn ?></td>
+                      <td><span class="badge-pill badge-subcity"><?= htmlspecialchars($row['subcityname']??'-') ?></span></td>
+                      <td><span class="badge-pill badge-woreda"><?= htmlspecialchars($row['woredaname']??'-') ?></span></td>
                       <td><code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;font-size:11.5px;"><?= htmlspecialchars($row['code']??'-') ?></code></td>
                       <td><span class="badge-pill badge-status"><?= htmlspecialchars($row['registered_status']??'-') ?></span></td>
-                      <td style="font-weight:600;color:#0f172a;"><?= htmlspecialchars($row['farmer_name']??'N/A') ?></td>
-                      <td><span class="badge-pill <?= $gb ?>"><?= htmlspecialchars(ucfirst($row['farmer_gender']??'-')) ?></span></td>
-                      <td><?= htmlspecialchars($row['family_age_below18']??'-') ?></td>
-                      <td><?= htmlspecialchars($row['family_age_above18']??'-') ?></td>
-                      <td style="font-weight:600;"><?= htmlspecialchars($row['total_family']??'-') ?></td>
-                      <td style="font-weight:600;color:#0f172a;"><?= htmlspecialchars($row['cumulative_pm']??'-') ?></td>
-                      <td style="font-size:12.5px;color:#475569;"><?= htmlspecialchars($row['account_number']??'-') ?></td>
+                      <td style="font-weight:600;color:#0f172a;"><?= htmlspecialchars($m['fullname']) ?></td>
+                      <td><span class="badge-pill <?= $gb ?>"><?= htmlspecialchars(ucfirst($m['gender'])) ?></span></td>
+                      <td><?= $m['bAge'] ?></td>
+                      <td><?= $m['gAge'] ?></td>
+                      <td style="font-weight:600;"><?= $m['totalFamily'] ?></td>
+                      <td><?= number_format($ba, 2) ?></td>
+                      <td><?= number_format($amc, 2) ?></td>
+                      <td style="font-weight:600;color:#0369a1;"><?= number_format($sum, 2) ?></td>
+                      <td><?= $tot ?></td>
+                      <td style="font-weight:700;color:#15803d;"><?= number_format($cumtotal, 2) ?></td>
+                      <td style="font-size:12.5px;color:#475569;"><?= htmlspecialchars($row['account_no']??'-') ?></td>
                       <td style="text-align:center;white-space:nowrap;">
                         <a href="regDirectSupportFile.php?cid=<?= $row['id'] ?>" class="btn-tbl-action view" title="Files"><i class="fas fa-file"></i></a>
                         <?php if ($can_edit): ?>

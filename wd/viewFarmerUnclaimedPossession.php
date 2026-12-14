@@ -8,10 +8,26 @@ $uid = $_SESSION['id'] ?? '';
 // ─── DFR Permission Resolution ───────────────────────────────────────────────
 $can_edit   = false;
 $can_delete = false;
+$woredas    = 0;
+$subcity    = 0;
+$user_subcity_name = '';
+$user_woreda_name  = '';
+
 if (!empty($uid)) {
-    $u_res   = mysqli_query($con, "SELECT userStatus FROM users WHERE id = '$uid' LIMIT 1");
+    $u_res   = mysqli_query($con, "SELECT userStatus, woreda_id, workplace FROM users WHERE id = '$uid' LIMIT 1");
     $u_row   = mysqli_fetch_assoc($u_res);
     $u_status = $u_row['userStatus'] ?? '';
+    $woredas  = (int)($u_row['woreda_id'] ?? 0);
+    $subcity  = (int)($u_row['workplace'] ?? 0);
+
+    if ($subcity > 0) {
+        $sc_res = mysqli_query($con, "SELECT subcityname FROM subcity WHERE id = '$subcity' LIMIT 1");
+        if ($sc_res) $user_subcity_name = mysqli_fetch_assoc($sc_res)['subcityname'] ?? '';
+    }
+    if ($woredas > 0) {
+        $wd_res = mysqli_query($con, "SELECT woredaname FROM woreda WHERE id = '$woredas' LIMIT 1");
+        if ($wd_res) $user_woreda_name = mysqli_fetch_assoc($wd_res)['woredaname'] ?? '';
+    }
     if ($u_status === 'admin') {
         $can_edit   = true;
         $can_delete = true;
@@ -37,19 +53,22 @@ if (!in_array($per_page, [10, 25, 50, 100])) $per_page = 25;
 
 $page           = max(1, (int)($_GET['page'] ?? 1));
 $search         = trim($_GET['search'] ?? '');
-$filter_subcity = trim($_GET['subcity'] ?? '');
+
 $farmerID       = trim($_GET['cid'] ?? '');
 
-$where_parts = ["1=1"];
+$where_parts = [];
+if ($woredas > 0) {
+    $where_parts[] = "(t.woreda_id = '$woredas' OR t.users_id = '$uid')";
+} else {
+    $where_parts[] = "t.users_id = '$uid'";
+}
+if ($subcity > 0) {
+    $where_parts[] = "t.subcity_id = '$subcity'";
+}
 
 if (!empty($farmerID)) {
     $fid_esc = mysqli_real_escape_string($con, $farmerID);
     $where_parts[] = "t.farmer_id = '$fid_esc'";
-}
-
-if (!empty($filter_subcity) && $filter_subcity !== 'All') {
-    $subcity_esc = mysqli_real_escape_string($con, $filter_subcity);
-    $where_parts[] = "t.subcity_id = '$subcity_esc'";
 }
 
 if (!empty($search)) {
@@ -470,14 +489,11 @@ $eid = intval($_POST["dfr_id"]);
                        placeholder="ፈልግ (ስም፣ ኮድ፣ ወረዳ)..." value="<?= htmlspecialchars($search) ?>">
               </div>
 
-              <select name="subcity" class="form-select-modern" onchange="this.form.submit()">
-                <option value="All">ሁሉም ክፍለ ከተማ (Subcity)</option>
-                <?php foreach ($subcities as $sc_id => $sc_name): ?>
-                  <option value="<?= $sc_id ?>" <?= $filter_subcity == $sc_id ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($sc_name) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
+              <?php if (!empty($user_subcity_name) || !empty($user_woreda_name)): ?>
+              <div class="d-none d-md-flex align-items-center" style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:6px 14px; border-radius:8px; font-size:13px; font-weight:600; gap:6px;">
+                <i class="fas fa-map-marker-alt"></i> <?= htmlspecialchars($user_subcity_name) ?><?= !empty($user_woreda_name) ? " &bull; Woreda " . htmlspecialchars($user_woreda_name) : "" ?>
+              </div>
+              <?php endif; ?>
 
               <select name="per_page" class="form-select-modern" onchange="this.form.submit()">
                 <option value="10" <?= $per_page == 10 ? 'selected' : '' ?>>10 / page</option>
